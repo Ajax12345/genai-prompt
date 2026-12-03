@@ -87,14 +87,21 @@
         </div>
         {% endif %}
       </div>
-      <div class="col__body">
+      <div class="col__body" id="log-col-body">
+        {# Shown while an assignment's page or a single log is loading. Starts
+           visible when there are logs, since annotate.js fetches the first one
+           right away. #}
+        <div class="log-loader" id="log-loader" role="status" aria-live="polite" {{ '' if annotate_data.log_ids else 'hidden' }}>
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="log-loader__text" id="log-loader-text">Loading log…</span>
+        </div>
         {% if not annotate_data.assignment %}
         <p class="empty-state">Select a course and assignment to start annotating.</p>
         {% elif not annotate_data.log_ids %}
         <p class="empty-state">No AI logs have been uploaded for this assignment yet.</p>
         {% else %}
-        <p class="log-viewer__meta" id="log-meta"></p>
-        <pre class="log-viewer__body" id="log-body" aria-busy="true"></pre>
+        <p class="log-viewer__meta" id="log-meta" hidden></p>
+        <pre class="log-viewer__body" id="log-body" aria-busy="true" hidden></pre>
         <p class="status is-error" id="log-error" role="alert" hidden></p>
         {% endif %}
       </div>

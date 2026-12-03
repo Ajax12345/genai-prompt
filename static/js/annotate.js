@@ -12,6 +12,39 @@ $(function () {
     $("#" + $btn.attr("aria-controls")).prop("hidden", expanded);
   });
 
+  /* ------------------------------------------------------------------
+     Column 2: loading spinner
+     ------------------------------------------------------------------ */
+  const $loader = $("#log-loader");
+
+  function showLoader(text) {
+    $("#log-loader-text").text(text);
+    $loader.prop("hidden", false);
+  }
+
+  // Clicking an assignment is a full page load; show the spinner right away
+  // (in place of whatever column 2 currently holds) so it's clear the logs
+  // are on their way.
+  $(".annotate-course .entity-item").on("click", function (event) {
+    // Let new-tab / new-window clicks behave normally.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+    $(".annotate-course .entity-item").removeClass("is-pending");
+    $(this).addClass("is-pending");
+    $("#log-col-body").children().not($loader).addClass("is-hidden-for-loading");
+    $(".log-nav").addClass("is-hidden-for-loading");
+    showLoader("Loading logs…");
+  });
+
+  // Coming back via the back/forward cache restores the page as it was left,
+  // spinner included: undo the click state.
+  $(window).on("pageshow", function (event) {
+    if (!event.originalEvent.persisted) return;
+    $(".is-pending").removeClass("is-pending");
+    $(".is-hidden-for-loading").removeClass("is-hidden-for-loading");
+    $loader.prop("hidden", !$("#log-body").length || !$("#log-body").prop("hidden"));
+  });
+
   const data = JSON.parse($("#annotate-data").text() || "{}");
   const logIds = data.log_ids || [];
   let allTags = data.tags || [];
@@ -60,8 +93,9 @@ $(function () {
     window.history.replaceState(null, "", window.location.pathname + "?" + params.toString());
 
     current = null;
-    $logBody.attr("aria-busy", "true").addClass("is-loading").text("Loading…");
-    $logMeta.text("");
+    $logBody.attr("aria-busy", "true").prop("hidden", true).text("");
+    showLoader("Loading log…");
+    $logMeta.text("").prop("hidden", true);
     $logError.prop("hidden", true).text("");
     renderAnnotations(null);
     setStatus($("#tag-status"), "");
@@ -71,15 +105,17 @@ $(function () {
       .done(function (resp) {
         if (logIds[index] !== logId) return; // user already moved on
         current = resp;
-        $logBody.removeClass("is-loading").attr("aria-busy", "false").text(resp.ai_log);
+        $loader.prop("hidden", true);
+        $logBody.attr("aria-busy", "false").prop("hidden", false).text(resp.ai_log);
         $logBody.scrollTop(0);
         $logBody.closest(".col__body").scrollTop(0);
-        $logMeta.text("Submitted " + resp.added);
+        $logMeta.text("Submitted " + resp.added).prop("hidden", false);
         renderAnnotations(resp);
       })
       .fail(function (xhr) {
         if (logIds[index] !== logId) return;
-        $logBody.removeClass("is-loading").attr("aria-busy", "false").text("");
+        $loader.prop("hidden", true);
+        $logBody.attr("aria-busy", "false").prop("hidden", false).text("");
         $logError.prop("hidden", false).text(apiError(xhr, "Couldn't load this log. Please try again."));
       });
   }

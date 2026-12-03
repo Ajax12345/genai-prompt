@@ -159,6 +159,7 @@ def instructor_dashboard() -> str:
     return flask.render_template(
         'dashboard.html',
         user = flask.session['user']['data'],
+        active_view = 'logs',
         is_annotator = app_handlers.Annotators.is_annotator(
             flask.session['user']['id']
         ),
@@ -176,6 +177,7 @@ def annotate_dashboard() -> str:
     return flask.render_template(
         'annotate.html',
         user = flask.session['user']['data'],
+        active_view = 'annotate',
         is_annotator = True,
         annotate_data = app_handlers.Annotation.get_courses(
             course_id = flask.request.args.get('course'),
