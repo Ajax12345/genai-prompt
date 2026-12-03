@@ -89,7 +89,6 @@ class Users:
     '''
     @classmethod
     def validate_login(cls, payload:dict) -> dict:
-        print(payload)
         with mdb.DB(as_dict = True) as db:
             db.execute('''
             select u.* from users u where u.data ->>'email' = %s and u.data ->> 'password' = %s
@@ -261,8 +260,6 @@ class Courses:
 
             courses.append({**course, 'assignments': assignments})
 
-        print(chosen_assignment)
-
         if chosen_assignment:
             chosen_assignment['submission_link'] = urllib.parse.urljoin(
                 host_url,
@@ -354,6 +351,325 @@ class Assignments:
 
         return {'success': True}
 
+class Annotators:
+    '''
+    create table if not exists annotators (
+        id uuid,
+        data jsonb default jsonb_build_object()
+    )
+    '''
+    @classmethod
+    def add_annotator(cls, email:str) -> None:
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+            select u.* from users u where lower(u.data ->> 'email') = %s
+            ''', [email])
+
+            usr = db.fetchone()
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute(
+                'insert into annotators (id) values (%s)', [usr['id']]
+            )
+
+            db.commit()
+
+    @classmethod
+    def is_annotator(cls, user_id:str) -> bool:
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+            select exists (select 1 from annotators a where a.id = %s) is_annotator
+            ''', [user_id])
+
+            return db.fetchone()['is_annotator']
+
+class Annotation:
+    '''
+    create table log_tags (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        annotator uuid,
+        name text,
+        data jsonb default jsonb_build_object(),
+        added timestamptz NOT NULL DEFAULT now()
+    );
+
+    create table log_tag_annotations (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        log_tag uuid,
+        prompt_id uuid,
+        annotator uuid,
+        data jsonb default jsonb_build_object(),
+        added timestamptz NOT NULL DEFAULT now()
+    );
+
+    create table log_comments (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        prompt_id uuid, 
+        annotator uuid,
+        comment text,
+        data jsonb default jsonb_build_object(),
+        added timestamptz NOT NULL DEFAULT now()
+    );
+    '''
+    MAX_TAG_LENGTH = 60
+    MAX_COMMENT_LENGTH = 5000
+
+    # A "log" is a prompts row whose ai_log is non-empty: submissions where
+    # the student reported no AI usage have nothing to annotate.
+    HAS_LOG = "coalesce(p.data ->> 'ai_log', '') <> ''"
+
+    @staticmethod
+    def _valid_uuid(value:str) -> bool:
+        try:
+            uuid.UUID(str(value))
+            return True
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _fmt_ts(ts:datetime) -> str:
+        return ts.strftime('%b %-d, %Y · %-I:%M %p')
+
+    @classmethod
+    def get_courses(cls, course_id:str = None, assignment_id:str = None) -> dict:
+        '''
+        Every course (across all instructors), each with its assignments and
+        the number of uploaded logs per assignment. If an assignment is
+        chosen, also return the ordered ids of its logs.
+        '''
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'''
+                select
+                    c.id course_id,
+                    c.data ->> 'name' course_name,
+                    c.data ->> 'code' course_code,
+                    coalesce((
+                        select jsonb_agg(
+                            jsonb_build_object(
+                                'assignment_id', a.id,
+                                'name', a.data ->> 'name',
+                                'log_count', (
+                                    select count(*) from prompts p
+                                    where p.assignment = a.id and {cls.HAS_LOG}
+                                )
+                            ) order by a.added
+                        )
+                        from assignments a where a.course = c.id
+                    ), '[]'::jsonb) assignments
+                from courses c
+                order by c.data ->> 'code', c.added
+            ''')
+
+            courses = [dict(i) for i in db]
+
+        chosen_course, chosen_assignment = None, None
+        for course in courses:
+            course['course_id'] = str(course['course_id'])
+            for a in course['assignments']:
+                a['log_count_text'] = f'{a["log_count"]} log{"" if a["log_count"] == 1 else "s"}'
+                a['is_active'] = a['assignment_id'] == assignment_id
+                if a['is_active']:
+                    chosen_assignment, chosen_course = a, course
+
+            if chosen_course is None and course['course_id'] == course_id:
+                chosen_course = course
+
+        for course in courses:
+            course['is_expanded'] = course is chosen_course
+
+        log_ids = []
+        if chosen_assignment:
+            with mdb.DB(as_dict=True) as db:
+                db.execute(f'''
+                    select p.id from prompts p
+                    where p.assignment = %s and {cls.HAS_LOG}
+                    order by p.added, p.id
+                ''', [chosen_assignment['assignment_id']])
+
+                log_ids = [str(i['id']) for i in db]
+
+        return {
+            'courses': courses,
+            'course': chosen_course,
+            'assignment': chosen_assignment,
+            'log_ids': log_ids,
+        }
+
+    @classmethod
+    def list_tags(cls) -> list:
+        with mdb.DB(as_dict=True) as db:
+            db.execute('select t.id::text tag_id, t.name from log_tags t order by lower(t.name)')
+            return [dict(i) for i in db]
+
+    @classmethod
+    def _annotations(cls, prompt_id:str, annotator_id:str) -> dict:
+        '''
+        Tags applied to a log (grouped by tag, with who applied each) and
+        all comments on it, oldest first.
+        '''
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                select t.id::text tag_id, t.name,
+                    jsonb_agg(
+                        jsonb_build_object(
+                            'annotator_id', lta.annotator,
+                            'name', coalesce(u.data ->> 'name', u.data ->> 'email')
+                        ) order by lta.added
+                    ) applied_by,
+                    bool_or(lta.annotator = %s) mine
+                from log_tag_annotations lta
+                join log_tags t on t.id = lta.log_tag
+                left join users u on u.id = lta.annotator
+                where lta.prompt_id = %s
+                group by t.id, t.name
+                order by min(lta.added)
+            ''', [annotator_id, prompt_id])
+
+            tags = [dict(i) for i in db]
+
+            db.execute('''
+                select lc.id::text comment_id, lc.comment, lc.added,
+                    coalesce(u.data ->> 'name', u.data ->> 'email') author,
+                    lc.annotator = %s mine
+                from log_comments lc
+                left join users u on u.id = lc.annotator
+                where lc.prompt_id = %s
+                order by lc.added
+            ''', [annotator_id, prompt_id])
+
+            comments = [{**i, 'added': cls._fmt_ts(i['added'])} for i in db]
+
+        return {'tags': tags, 'comments': comments}
+
+    @classmethod
+    def _log_exists(cls, prompt_id:str) -> bool:
+        if not cls._valid_uuid(prompt_id):
+            return False
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'select exists (select 1 from prompts p where p.id = %s and {cls.HAS_LOG}) e', [prompt_id])
+            return db.fetchone()['e']
+
+    @classmethod
+    def get_log(cls, annotator_id:str, prompt_id:str) -> dict:
+        if not cls._valid_uuid(prompt_id):
+            return {'success': False, 'error': 'Log not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'''
+                select p.data ->> 'ai_log' ai_log, p.added
+                from prompts p
+                where p.id = %s and {cls.HAS_LOG}
+            ''', [prompt_id])
+
+            result = db.fetchone()
+
+        if result is None:
+            return {'success': False, 'error': 'Log not found.'}
+
+        return {
+            'success': True,
+            'log_id': prompt_id,
+            'ai_log': result['ai_log'],
+            'added': cls._fmt_ts(result['added']),
+            **cls._annotations(prompt_id, annotator_id),
+        }
+
+    @classmethod
+    def create_tag(cls, annotator_id:str, name:str) -> dict:
+        '''
+        Tags are shared across all annotators. Names are unique ignoring
+        case, so creating an existing name returns the existing tag.
+        '''
+        name = ' '.join((name or '').split())
+        if not name:
+            return {'success': False, 'error': 'Tag name is required.'}
+
+        if len(name) > cls.MAX_TAG_LENGTH:
+            return {'success': False, 'error': f'Tag names must be {cls.MAX_TAG_LENGTH} characters or fewer.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('select t.id::text tag_id, t.name from log_tags t where lower(t.name) = lower(%s)', [name])
+            existing = db.fetchone()
+            if existing:
+                return {'success': True, 'tag': dict(existing), 'created': False}
+
+            db.execute('''
+                insert into log_tags (annotator, name) values (%s, %s)
+                returning id::text tag_id, name
+            ''', [annotator_id, name])
+
+            tag = dict(db.fetchone())
+            db.commit()
+
+        return {'success': True, 'tag': tag, 'created': True}
+
+    @classmethod
+    def add_tag(cls, annotator_id:str, prompt_id:str, tag_id:str) -> dict:
+        if not cls._log_exists(prompt_id):
+            return {'success': False, 'error': 'Log not found.'}
+
+        if not cls._valid_uuid(tag_id):
+            return {'success': False, 'error': 'Tag not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('select exists (select 1 from log_tags t where t.id = %s) e', [tag_id])
+            if not db.fetchone()['e']:
+                return {'success': False, 'error': 'Tag not found.'}
+
+            # One application of a given tag per annotator per log.
+            db.execute('''
+                insert into log_tag_annotations (log_tag, prompt_id, annotator)
+                select %s, %s, %s
+                where not exists (
+                    select 1 from log_tag_annotations lta
+                    where lta.log_tag = %s and lta.prompt_id = %s and lta.annotator = %s
+                )
+            ''', [tag_id, prompt_id, annotator_id, tag_id, prompt_id, annotator_id])
+
+            db.commit()
+
+        return {'success': True, **cls._annotations(prompt_id, annotator_id)}
+
+    @classmethod
+    def remove_tag(cls, annotator_id:str, prompt_id:str, tag_id:str) -> dict:
+        '''
+        An annotator can only remove their own application of a tag.
+        '''
+        if not (cls._valid_uuid(prompt_id) and cls._valid_uuid(tag_id)):
+            return {'success': False, 'error': 'Tag not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                delete from log_tag_annotations lta
+                where lta.log_tag = %s and lta.prompt_id = %s and lta.annotator = %s
+            ''', [tag_id, prompt_id, annotator_id])
+
+            db.commit()
+
+        return {'success': True, **cls._annotations(prompt_id, annotator_id)}
+
+    @classmethod
+    def add_comment(cls, annotator_id:str, prompt_id:str, comment:str) -> dict:
+        comment = (comment or '').strip()
+        if not comment:
+            return {'success': False, 'error': 'Comment cannot be empty.'}
+
+        if len(comment) > cls.MAX_COMMENT_LENGTH:
+            return {'success': False, 'error': f'Comments must be {cls.MAX_COMMENT_LENGTH} characters or fewer.'}
+
+        if not cls._log_exists(prompt_id):
+            return {'success': False, 'error': 'Log not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                insert into log_comments (prompt_id, annotator, comment) values (%s, %s, %s)
+            ''', [prompt_id, annotator_id, comment])
+
+            db.commit()
+
+        return {'success': True, **cls._annotations(prompt_id, annotator_id)}
+
 if __name__ == '__main__':
     '''
     Users.add_user(
@@ -362,4 +678,5 @@ if __name__ == '__main__':
         'Gobronxbombers2'
     )
     '''
-    print(Courses.get_courses('fb22220c-bb47-4fa6-bbbb-1f64b962208a'))
+    #print(Courses.get_courses('fb22220c-bb47-4fa6-bbbb-1f64b962208a'))
+    Annotators.add_annotator('jamespetullo@brandeis.edu')

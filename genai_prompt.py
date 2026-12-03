@@ -38,6 +38,36 @@ def is_loggedin(f:Callable) -> Callable:
 
     return wrapper
 
+def is_annotator(f:Callable) -> Callable:
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs) -> Any:
+        if flask.session.get('user', None) is None:
+            return flask.redirect('/instructor/login')
+
+        if not app_handlers.Annotators.is_annotator(flask.session['user']['id']):
+            return flask.redirect('/instructor/dashboard')
+
+        return f(*args, **kwargs)
+
+    return wrapper
+
+def api_is_annotator(f:Callable) -> Callable:
+    '''
+    Like is_annotator, but for JSON endpoints: respond with an error status
+    instead of redirecting.
+    '''
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs) -> Any:
+        if flask.session.get('user', None) is None:
+            return flask.jsonify({'success': False, 'error': 'Not logged in.'}), 401
+
+        if not app_handlers.Annotators.is_annotator(flask.session['user']['id']):
+            return flask.jsonify({'success': False, 'error': 'Not an annotator.'}), 403
+
+        return f(*args, **kwargs)
+
+    return wrapper
+
 
 @app.route('/', methods = ['GET'])
 def home() -> str:
@@ -129,12 +159,76 @@ def instructor_dashboard() -> str:
     return flask.render_template(
         'dashboard.html',
         user = flask.session['user']['data'],
+        is_annotator = app_handlers.Annotators.is_annotator(
+            flask.session['user']['id']
+        ),
         side_bar_data = app_handlers.Courses.get_courses(
             flask.session['user']['id'],
             flask.request.host_url,
             course_id = course_id,
             assignment_id = assignment_id
         ),
+    )
+
+@app.route('/annotate', methods = ['GET'])
+@is_annotator
+def annotate_dashboard() -> str:
+    return flask.render_template(
+        'annotate.html',
+        user = flask.session['user']['data'],
+        is_annotator = True,
+        annotate_data = app_handlers.Annotation.get_courses(
+            course_id = flask.request.args.get('course'),
+            assignment_id = flask.request.args.get('assignment'),
+        ),
+        tags = app_handlers.Annotation.list_tags(),
+    )
+
+def _annotation_response(resp:dict, missing_status:int = 400) -> tuple:
+    return flask.jsonify(resp), (200 if resp.get('success') else missing_status)
+
+@app.route('/api/annotate/log/<log_id>', methods = ['GET'])
+@api_is_annotator
+def api_annotate_log(log_id:str) -> tuple:
+    return _annotation_response(
+        app_handlers.Annotation.get_log(flask.session['user']['id'], log_id),
+        404
+    )
+
+@app.route('/api/annotate/tags', methods = ['GET'])
+@api_is_annotator
+def api_annotate_tags() -> tuple:
+    return flask.jsonify({'success': True, 'tags': app_handlers.Annotation.list_tags()})
+
+@app.route('/api/annotate/tags', methods = ['POST'])
+@api_is_annotator
+def api_annotate_create_tag() -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    return _annotation_response(
+        app_handlers.Annotation.create_tag(flask.session['user']['id'], payload.get('name'))
+    )
+
+@app.route('/api/annotate/log/<log_id>/tags', methods = ['POST'])
+@api_is_annotator
+def api_annotate_add_tag(log_id:str) -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    return _annotation_response(
+        app_handlers.Annotation.add_tag(flask.session['user']['id'], log_id, payload.get('tag_id'))
+    )
+
+@app.route('/api/annotate/log/<log_id>/tags/<tag_id>', methods = ['DELETE'])
+@api_is_annotator
+def api_annotate_remove_tag(log_id:str, tag_id:str) -> tuple:
+    return _annotation_response(
+        app_handlers.Annotation.remove_tag(flask.session['user']['id'], log_id, tag_id)
+    )
+
+@app.route('/api/annotate/log/<log_id>/comments', methods = ['POST'])
+@api_is_annotator
+def api_annotate_add_comment(log_id:str) -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    return _annotation_response(
+        app_handlers.Annotation.add_comment(flask.session['user']['id'], log_id, payload.get('comment'))
     )
 
 @app.route('/instructor/logout', methods = ['GET'])

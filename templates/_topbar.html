@@ -1,0 +1,18 @@
+  <header class="topbar">
+    <div class="topbar__brand">
+      <a class="topbar__brand-link" href="/instructor/dashboard">
+        <span class="topbar__brand-mark">AI</span>
+        <span class="topbar__brand-name">COSI Student AI Usage</span>
+      </a>
+      {% if is_annotator %}
+      <a class="btn-secondary btn-secondary--small topbar__annotate-btn" href="/annotate">Annotate</a>
+      {% endif %}
+    </div>
+    <div class="topbar__user">
+      <span class="topbar__name">{{user.name}}</span>
+      {% if is_annotator %}
+      <span class="role-pill">Annotator</span>
+      {% endif %}
+      <a class="btn-secondary btn-secondary--small" href="/instructor/logout" style="text-decoration:none">Sign out</a>
+    </div>
+  </header>

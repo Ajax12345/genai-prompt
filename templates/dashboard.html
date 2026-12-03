@@ -16,16 +16,7 @@
 </head>
 <body class="dashboard-body">
 
-  <header class="topbar">
-    <div class="topbar__brand">
-      <span class="topbar__brand-mark">AI</span>
-      <span class="topbar__brand-name">COSI Student AI Usage</span>
-    </div>
-    <div class="topbar__user">
-      <span class="topbar__name">{{user.name}}</span>
-      <a class="btn-secondary btn-secondary--small" href="/instructor/logout" style="text-decoration:none">Sign out</a>
-    </div>
-  </header>
+  {% include '_topbar.html' %}
 
   <div class="dashboard-columns">
 
