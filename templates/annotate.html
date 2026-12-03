@@ -100,8 +100,19 @@
         {% elif not annotate_data.log_ids %}
         <p class="empty-state">No AI logs have been uploaded for this assignment yet.</p>
         {% else %}
-        <p class="log-viewer__meta" id="log-meta" hidden></p>
+        <div class="log-viewer__toolbar" id="log-toolbar" hidden>
+          <p class="log-viewer__meta" id="log-meta"></p>
+          <div class="log-viewer__actions">
+            <button class="btn-secondary btn-secondary--small" type="button" id="view-original-btn" aria-pressed="false" hidden>View original</button>
+            <button class="btn-secondary btn-secondary--small" type="button" id="edit-log-btn">Edit</button>
+            <button class="btn-secondary btn-secondary--small" type="button" id="cancel-edit-btn" hidden>Cancel</button>
+            <button class="btn-primary btn-primary--small" type="button" id="save-edit-btn" hidden>Save</button>
+          </div>
+        </div>
+        <p class="status log-viewer__edit-status" id="log-edit-status" role="status" aria-live="polite"></p>
+        <p class="log-viewer__original-note" id="original-note" hidden>You're viewing the student's original submission, before any annotator edits.</p>
         <pre class="log-viewer__body" id="log-body" aria-busy="true" hidden></pre>
+        <textarea class="log-viewer__body log-viewer__editor" id="log-editor" aria-label="Edit log text" spellcheck="false" hidden></textarea>
         <p class="status is-error" id="log-error" role="alert" hidden></p>
         {% endif %}
       </div>

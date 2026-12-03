@@ -557,8 +557,13 @@ class Annotation:
 
         with mdb.DB(as_dict=True) as db:
             db.execute(f'''
-                select p.data ->> 'ai_log' ai_log, p.added
+                select p.data ->> 'ai_log' ai_log, p.added,
+                    p.data ->> 'ai_log_original' ai_log_original,
+                    jsonb_array_length(coalesce(p.data -> 'ai_log_edits', '[]'::jsonb)) version,
+                    (p.data -> 'ai_log_edits' -> -1 ->> 'added')::timestamptz last_edit_added,
+                    coalesce(u.data ->> 'name', u.data ->> 'email') last_edit_by
                 from prompts p
+                left join users u on u.id::text = p.data -> 'ai_log_edits' -> -1 ->> 'annotator'
                 where p.id = %s and {cls.HAS_LOG}
             ''', [prompt_id])
 
@@ -572,8 +577,77 @@ class Annotation:
             'log_id': prompt_id,
             'ai_log': result['ai_log'],
             'added': cls._fmt_ts(result['added']),
+            'version': result['version'],
+            'last_edit': {
+                'by': result['last_edit_by'],
+                'added': cls._fmt_ts(result['last_edit_added']),
+            } if result['last_edit_added'] else None,
+            # The student's submission as it was before any annotator edits;
+            # None when the log has never been edited.
+            'ai_log_original': result['ai_log_original'] if result['last_edit_added'] else None,
             **cls._annotations(prompt_id, annotator_id),
         }
+
+    @classmethod
+    def update_log(cls, annotator_id:str, prompt_id:str, ai_log:str, version:int) -> dict:
+        '''
+        Replace a log's text with an annotator's edit. The student's original
+        submission is kept in data.ai_log_original (set on the first edit only),
+        and every edit is recorded in data.ai_log_edits as {annotator, added}.
+
+        `version` is the number of edits the annotator's copy was based on; if
+        someone else has saved an edit since, nothing is written and the
+        response is marked as a conflict.
+        '''
+        if not isinstance(ai_log, str) or not ai_log.strip():
+            return {'success': False, 'error': 'The log cannot be empty.'}
+
+        if not isinstance(version, int):
+            return {'success': False, 'error': 'Missing log version.'}
+
+        current = cls.get_log(annotator_id, prompt_id)
+        if not current['success']:
+            return current
+
+        if current['version'] != version:
+            return {
+                'success': False,
+                'conflict': True,
+                'error': 'Another annotator edited this log while you were working. Reload it to see their changes.',
+            }
+
+        if current['ai_log'] == ai_log:
+            return current
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'''
+                update prompts p
+                set data = p.data
+                    || jsonb_build_object('ai_log', %s::text)
+                    || case when p.data ? 'ai_log_original' then '{{}}'::jsonb
+                            else jsonb_build_object('ai_log_original', p.data -> 'ai_log') end
+                    || jsonb_build_object(
+                        'ai_log_edits',
+                        coalesce(p.data -> 'ai_log_edits', '[]'::jsonb) || jsonb_build_array(
+                            jsonb_build_object('annotator', %s::text, 'added', now())
+                        )
+                    )
+                where p.id = %s and {cls.HAS_LOG}
+                    and jsonb_array_length(coalesce(p.data -> 'ai_log_edits', '[]'::jsonb)) = %s
+                returning p.id
+            ''', [ai_log, annotator_id, prompt_id, version])
+
+            updated = db.fetchone()
+            db.commit()
+
+        if updated is None:
+            return {
+                'success': False,
+                'conflict': True,
+                'error': 'Another annotator edited this log while you were working. Reload it to see their changes.',
+            }
+
+        return cls.get_log(annotator_id, prompt_id)
 
     @classmethod
     def create_tag(cls, annotator_id:str, name:str) -> dict:

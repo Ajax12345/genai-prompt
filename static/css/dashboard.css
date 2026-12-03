@@ -1615,17 +1615,17 @@ fieldset.field {
   max-width: 100%;
   padding: 4px 6px 4px 11px;
   border-radius: 100px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--tag-border, var(--border));
+  background: var(--tag-bg, var(--surface));
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--ink-600);
+  color: var(--tag-fg, var(--ink-600));
 }
 
-.tag-chip--mine {
-  background: var(--cyan-100);
-  border-color: transparent;
-  color: var(--navy-800);
+/* Tags only other annotators applied: outlined instead of filled. */
+.tag-chip--other {
+  background: var(--surface);
+  border-style: dashed;
 }
 
 .tag-chip__name {
@@ -1795,4 +1795,142 @@ fieldset.field {
 .col--annotations .btn-primary:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* Column 2: log edit toolbar + editor */
+.log-viewer__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.log-viewer__toolbar[hidden] {
+  display: none;
+}
+
+.log-viewer__toolbar .log-viewer__meta {
+  margin: 0;
+  min-width: 0;
+}
+
+.log-viewer__actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.log-viewer__actions button[hidden] {
+  display: none;
+}
+
+.log-viewer__actions .btn-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.log-viewer__edit-status {
+  display: block;
+  margin: 0 0 10px;
+  font-size: 12.5px;
+}
+
+.log-viewer__edit-status:empty {
+  display: none;
+}
+
+.log-viewer__editor {
+  display: block;
+  width: 100%;
+  min-height: 60vh;
+  resize: vertical;
+  border-color: var(--navy-700);
+  box-shadow: 0 0 0 3px rgba(0, 52, 120, 0.14);
+  outline: none;
+}
+
+.log-viewer__editor[hidden] {
+  display: none;
+}
+
+/* Column 2: viewing the student's original (pre-edit) log */
+.log-viewer__original-note {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fdf1cf;
+  color: #8a6416;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.log-viewer__original-note[hidden] {
+  display: none;
+}
+
+.log-viewer__body.is-original {
+  border-color: #e9d49a;
+}
+
+.log-viewer__actions [aria-pressed="true"] {
+  background: var(--cyan-100);
+  border-color: transparent;
+  color: var(--navy-800);
+}
+
+/* ==========================================================================
+   Tag colors (index chosen per tag id in annotate.js: keep the count in sync
+   with TAG_COLOR_COUNT there)
+   ========================================================================== */
+.tag-color-0 { --tag-bg: #e3f0fd; --tag-fg: #0b4a8b; --tag-border: #a9cdf3; }
+.tag-color-1 { --tag-bg: #dcf3e5; --tag-fg: #1d6b40; --tag-border: #9fd9b6; }
+.tag-color-2 { --tag-bg: #fdf1cf; --tag-fg: #7d5a10; --tag-border: #ecd38a; }
+.tag-color-3 { --tag-bg: #eef3d6; --tag-fg: #55661a; --tag-border: #cfdc95; }
+.tag-color-4 { --tag-bg: #ece6fb; --tag-fg: #5a35a8; --tag-border: #c6b6ef; }
+.tag-color-5 { --tag-bg: #d9f3f1; --tag-fg: #11665f; --tag-border: #95d8d1; }
+.tag-color-6 { --tag-bg: #fde8d8; --tag-fg: #9a4512; --tag-border: #f2bb92; }
+.tag-color-7 { --tag-bg: #e7ebf0; --tag-fg: #3f4b5c; --tag-border: #bcc5d1; }
+
+.tag-chip .tag-chip__count,
+.tag-chip .tag-chip__action:hover {
+  background: color-mix(in srgb, var(--tag-fg, var(--navy-800)) 14%, transparent);
+}
+
+.tag-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tag-fg);
+}
+
+/* Suggestion rows: label on the left, spinner on the right while pending */
+.tag-suggestions__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tag-suggestions__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-suggestions__item.is-pending {
+  background: var(--cyan-100);
+  cursor: progress;
+}
+
+.spinner--small {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
 }

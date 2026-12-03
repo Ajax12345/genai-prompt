@@ -197,6 +197,18 @@ def api_annotate_log(log_id:str) -> tuple:
         404
     )
 
+@app.route('/api/annotate/log/<log_id>', methods = ['PUT'])
+@api_is_annotator
+def api_annotate_update_log(log_id:str) -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    resp = app_handlers.Annotation.update_log(
+        flask.session['user']['id'],
+        log_id,
+        payload.get('ai_log'),
+        payload.get('version'),
+    )
+    return _annotation_response(resp, 409 if resp.get('conflict') else 400)
+
 @app.route('/api/annotate/tags', methods = ['GET'])
 @api_is_annotator
 def api_annotate_tags() -> tuple:

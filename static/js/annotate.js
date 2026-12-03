@@ -17,6 +17,10 @@ $(function () {
      ------------------------------------------------------------------ */
   const $loader = $("#log-loader");
 
+  // Replaced below once a log can be edited; checked before leaving a log.
+  let hasUnsavedEdits = function () { return false; };
+  const DISCARD_PROMPT = "You have unsaved edits to this log. Discard them?";
+
   function showLoader(text) {
     $("#log-loader-text").text(text);
     $loader.prop("hidden", false);
@@ -28,6 +32,12 @@ $(function () {
   $(".annotate-course .entity-item").on("click", function (event) {
     // Let new-tab / new-window clicks behave normally.
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+    if (hasUnsavedEdits() && !window.confirm(DISCARD_PROMPT)) {
+      event.preventDefault();
+      return;
+    }
+    hasUnsavedEdits = function () { return false; }; // already confirmed; skip beforeunload
 
     $(".annotate-course .entity-item").removeClass("is-pending");
     $(this).addClass("is-pending");
@@ -64,6 +74,7 @@ $(function () {
 
   const $logBody = $("#log-body");
   const $logMeta = $("#log-meta");
+  const $logToolbar = $("#log-toolbar");
   const $logError = $("#log-error");
   const $position = $("#log-position");
   const $prev = $("#prev-log-btn");
@@ -93,9 +104,12 @@ $(function () {
     window.history.replaceState(null, "", window.location.pathname + "?" + params.toString());
 
     current = null;
+    exitEditMode();
+    viewingOriginal = false;
     $logBody.attr("aria-busy", "true").prop("hidden", true).text("");
     showLoader("Loading log…");
-    $logMeta.text("").prop("hidden", true);
+    $logMeta.text("");
+    $logToolbar.prop("hidden", true);
     $logError.prop("hidden", true).text("");
     renderAnnotations(null);
     setStatus($("#tag-status"), "");
@@ -106,10 +120,12 @@ $(function () {
         if (logIds[index] !== logId) return; // user already moved on
         current = resp;
         $loader.prop("hidden", true);
-        $logBody.attr("aria-busy", "false").prop("hidden", false).text(resp.ai_log);
+        $logBody.attr("aria-busy", "false").prop("hidden", false);
+        renderLogBody();
         $logBody.scrollTop(0);
         $logBody.closest(".col__body").scrollTop(0);
-        $logMeta.text("Submitted " + resp.added).prop("hidden", false);
+        renderLogMeta(resp);
+        $logToolbar.prop("hidden", false);
         renderAnnotations(resp);
       })
       .fail(function (xhr) {
@@ -120,12 +136,164 @@ $(function () {
       });
   }
 
+  function confirmLeaveLog() {
+    return !hasUnsavedEdits() || window.confirm(DISCARD_PROMPT);
+  }
+
   $prev.on("click", function () {
-    if (index > 0) loadLog(index - 1);
+    if (index > 0 && confirmLeaveLog()) loadLog(index - 1);
   });
 
   $next.on("click", function () {
-    if (index < logIds.length - 1) loadLog(index + 1);
+    if (index < logIds.length - 1 && confirmLeaveLog()) loadLog(index + 1);
+  });
+
+  /* ------------------------------------------------------------------
+     Column 2: editing the log text
+     ------------------------------------------------------------------ */
+  const $editor = $("#log-editor");
+  const $editBtn = $("#edit-log-btn");
+  const $cancelEditBtn = $("#cancel-edit-btn");
+  const $saveEditBtn = $("#save-edit-btn");
+  const $editStatus = $("#log-edit-status");
+  const $viewOriginalBtn = $("#view-original-btn");
+  const $originalNote = $("#original-note");
+  let editing = false;
+  let saving = false;
+  let viewingOriginal = false;
+
+  // Shows either the current (possibly edited) text or the student's
+  // original, and keeps the toggle + Edit buttons in step.
+  function renderLogBody() {
+    const hasOriginal = !!(current && current.ai_log_original !== null && current.ai_log_original !== undefined);
+    if (!hasOriginal) viewingOriginal = false;
+
+    $logBody
+      .text(current ? (viewingOriginal ? current.ai_log_original : current.ai_log) : "")
+      .toggleClass("is-original", viewingOriginal);
+    $originalNote.prop("hidden", !viewingOriginal);
+
+    $viewOriginalBtn
+      .prop("hidden", !hasOriginal || editing)
+      .attr("aria-pressed", viewingOriginal ? "true" : "false")
+      .text(viewingOriginal ? "View edited" : "View original");
+    $editBtn.prop("hidden", editing || viewingOriginal);
+  }
+
+  $viewOriginalBtn.on("click", function () {
+    if (!current || editing) return;
+    viewingOriginal = !viewingOriginal;
+    renderLogBody();
+  });
+
+  hasUnsavedEdits = function () {
+    return editing && !!current && $editor.val() !== current.ai_log;
+  };
+
+  function renderLogMeta(log) {
+    let text = "Submitted " + log.added;
+    if (log.last_edit) {
+      text += " \u00b7 Edited by " + (log.last_edit.by || "an annotator") + " on " + log.last_edit.added;
+    }
+    $logMeta.text(text);
+  }
+
+  function setEditMode(on) {
+    editing = on;
+    $editBtn.prop("hidden", on || viewingOriginal);
+    $viewOriginalBtn.prop("hidden", on || !(current && current.ai_log_original != null));
+    $cancelEditBtn.prop("hidden", !on);
+    $saveEditBtn.prop("hidden", !on);
+    $logBody.prop("hidden", on);
+    $editor.prop("hidden", !on);
+  }
+
+  function exitEditMode() {
+    saving = false;
+    $saveEditBtn.prop("disabled", false).text("Save");
+    $cancelEditBtn.prop("disabled", false);
+    setStatus($editStatus, "");
+    if (editing) setEditMode(false);
+  }
+
+  $editBtn.on("click", function () {
+    if (!current) return;
+    setStatus($editStatus, "");
+    $editor.val(current.ai_log);
+    setEditMode(true);
+    // Match the editor to the rendered log's height so the page doesn't jump.
+    $editor.css("height", Math.max($logBody.outerHeight() || 0, 0) || "");
+    $editor.trigger("focus");
+    $editor[0].setSelectionRange(0, 0);
+    $editor.scrollTop(0);
+  });
+
+  $cancelEditBtn.on("click", function () {
+    if (saving) return;
+    if (hasUnsavedEdits() && !window.confirm(DISCARD_PROMPT)) return;
+    exitEditMode();
+  });
+
+  $saveEditBtn.on("click", function () {
+    if (!current || saving) return;
+
+    const text = $editor.val();
+    if (!text.trim()) {
+      setStatus($editStatus, "The log cannot be empty.", "error");
+      return;
+    }
+
+    if (text === current.ai_log) {
+      exitEditMode();
+      return;
+    }
+
+    const logId = current.log_id;
+    saving = true;
+    $saveEditBtn.prop("disabled", true).text("Saving…");
+    $cancelEditBtn.prop("disabled", true);
+    setStatus($editStatus, "");
+
+    $.ajax({
+      url: "/api/annotate/log/" + encodeURIComponent(logId),
+      method: "PUT",
+      contentType: "application/json",
+      data: JSON.stringify({ ai_log: text, version: current.version }),
+    })
+      .done(function (resp) {
+        if (current?.log_id !== logId) return;
+        current.ai_log = resp.ai_log;
+        current.version = resp.version;
+        current.last_edit = resp.last_edit;
+        current.ai_log_original = resp.ai_log_original;
+        renderLogMeta(current);
+        exitEditMode();
+        renderLogBody();
+        setStatus($editStatus, "Edits saved.", "success");
+      })
+      .fail(function (xhr) {
+        if (current?.log_id !== logId) return;
+        saving = false;
+        $saveEditBtn.prop("disabled", false).text("Save");
+        $cancelEditBtn.prop("disabled", false);
+        setStatus($editStatus, apiError(xhr, "Couldn't save your edits. Please try again."), "error");
+      });
+  });
+
+  $editor.on("keydown", function (event) {
+    if ((event.metaKey || event.ctrlKey) && (event.key === "s" || event.key === "Enter")) {
+      event.preventDefault();
+      $saveEditBtn.trigger("click");
+    } else if (event.key === "Escape") {
+      $cancelEditBtn.trigger("click");
+    }
+  });
+
+  $(window).on("beforeunload", function (event) {
+    if (hasUnsavedEdits()) {
+      event.preventDefault();
+      return DISCARD_PROMPT;
+    }
   });
 
   // Arrow keys move between logs, unless the annotator is typing.
@@ -153,6 +321,19 @@ $(function () {
     renderAnnotations(current);
   }
 
+  // Each tag gets a stable color from a fixed palette (see .tag-color-N in
+  // dashboard.css), derived from its id so it looks the same on every log
+  // and for every annotator.
+  const TAG_COLOR_COUNT = 8;
+
+  function tagColorClass(tagId) {
+    let hash = 0;
+    for (let i = 0; i < tagId.length; i++) {
+      hash = (hash * 31 + tagId.charCodeAt(i)) >>> 0;
+    }
+    return "tag-color-" + (hash % TAG_COLOR_COUNT);
+  }
+
   function renderTags(tags) {
     const $wrap = $("#applied-tags").empty();
 
@@ -164,7 +345,7 @@ $(function () {
     tags.forEach(function (tag) {
       const names = tag.applied_by.map(function (a) { return a.name; }).join(", ");
       const $chip = $("<span>", {
-        class: "tag-chip" + (tag.mine ? " tag-chip--mine" : ""),
+        class: "tag-chip " + tagColorClass(tag.tag_id) + (tag.mine ? " tag-chip--mine" : " tag-chip--other"),
         title: "Applied by " + names,
       });
 
@@ -256,6 +437,7 @@ $(function () {
   }
 
   function renderSuggestions() {
+    if (tagBusy) return; // keep the pending item (and its spinner) on screen
     if (!current) return closeSuggestions();
 
     const items = suggestionItems();
@@ -272,17 +454,20 @@ $(function () {
         "data-index": i,
       });
 
+      const $label = $("<span>", { class: "tag-suggestions__label" });
       if (item.kind === "create") {
-        $li.append(document.createTextNode("Create tag "));
-        $li.append($("<strong>", { text: "“" + item.name + "”" }));
+        $label.append(document.createTextNode("Create tag "));
+        $label.append($("<strong>", { text: "“" + item.name + "”" }));
       } else {
-        $li.text(item.tag.name);
+        $label.append($("<span>", { class: "tag-dot " + tagColorClass(item.tag.tag_id), "aria-hidden": "true" }));
+        $label.append($("<span>", { text: item.tag.name }));
       }
+      $li.append($label);
 
       // mousedown (not click) so the input doesn't blur and close the list first
       $li.on("mousedown", function (event) {
         event.preventDefault();
-        chooseSuggestion(item);
+        chooseSuggestion(item, $li);
       });
 
       $suggestions.append($li);
@@ -301,14 +486,33 @@ $(function () {
     });
   }
 
-  function chooseSuggestion(item) {
+  // Spinner at the right of the chosen suggestion while it's being
+  // created/applied. The input goes read-only rather than disabled so it
+  // keeps focus and the list stays open.
+  function markPending($li) {
+    if (!$li || !$li.length) return;
+    $li.addClass("is-pending").attr("aria-busy", "true");
+    $li.append($("<span>", { class: "spinner spinner--small", "aria-hidden": "true" }));
+    $tagInput.prop("readonly", true);
+  }
+
+  function chooseSuggestion(item, $li) {
+    if (!current || tagBusy) return;
+    markPending($li);
     if (item.kind === "create") createAndAddTag(item.name);
     else addTag(item.tag.tag_id);
   }
 
   function finishTagAction() {
     tagBusy = false;
-    $tagInput.prop("disabled", !current);
+    $tagInput.prop("readonly", false).prop("disabled", !current);
+    const $pending = $suggestions.find(".is-pending");
+    if ($pending.length) {
+      // The request failed or the annotator moved to another log: drop the
+      // spinner and refresh the list if it's still in use.
+      if ($tagInput.is(":focus") && current) renderSuggestions();
+      else closeSuggestions();
+    }
   }
 
   function addTag(tagId) {
@@ -397,7 +601,9 @@ $(function () {
     } else if (event.key === "Enter") {
       event.preventDefault();
       const items = suggestionItems();
-      if (highlighted >= 0 && items[highlighted]) chooseSuggestion(items[highlighted]);
+      if (highlighted >= 0 && items[highlighted]) {
+        chooseSuggestion(items[highlighted], $suggestions.children(".tag-suggestions__item").eq(highlighted));
+      }
     } else if (event.key === "Escape") {
       closeSuggestions();
       $tagInput.trigger("blur");
