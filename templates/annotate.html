@@ -7,174 +7,191 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     rel="stylesheet"
   />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}" />
 </head>
 <body class="dashboard-body">
 
-  {% include '_topbar.html' %}
+{% from '_shell.html' import sidebar, menu_button with context %}
 
-  <div class="annotate-columns">
+<div class="app-shell">
 
-    <!-- ===================== Column 1: Courses + Assignments ===================== -->
-    <section class="col col--courses">
-      <div class="col__header">
-        <h2 class="col__title">Courses</h2>
-      </div>
-      <div class="col__body">
-        {% if annotate_data.courses %}
-        {% for course in annotate_data.courses %}
-        <div class="course-group annotate-course {{ 'is-expanded' if course.is_expanded else '' }}">
-          <button
-            class="annotate-course__toggle"
-            type="button"
-            aria-expanded="{{ 'true' if course.is_expanded else 'false' }}"
-            aria-controls="course-{{course.course_id}}-assignments"
-          >
-            <span class="annotate-course__text">
-              <span class="course-group__code">{{course.course_code}}</span>
-              <span class="course-group__name">{{course.course_name}}</span>
-            </span>
-            <svg class="annotate-course__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="9 6 15 12 9 18" />
-            </svg>
-          </button>
-          <div id="course-{{course.course_id}}-assignments" {{ '' if course.is_expanded else 'hidden' }}>
-            {% if course.assignments %}
-            <ul class="entity-list entity-list--nested">
-              {% for assignment in course.assignments %}
-              <li>
-                <a
-                  class="entity-item {{ 'is-active' if assignment.is_active else '' }}"
-                  href="/annotate?course={{course.course_id}}&assignment={{assignment.assignment_id}}"
-                >
-                  <span class="entity-item__name">{{assignment.name}}</span>
-                  <span class="entity-item__meta">{{assignment.log_count_text}}</span>
-                </a>
-              </li>
-              {% endfor %}
-            </ul>
-            {% else %}
-            <p class="empty-state empty-state--nested">No assignments for this course.</p>
-            {% endif %}
-          </div>
-        </div>
-        {% endfor %}
-        {% else %}
-        <p class="empty-state">No courses have been created yet.</p>
-        {% endif %}
-      </div>
-    </section>
-
-    <!-- ===================== Column 2: Log viewer ===================== -->
-    <section class="col col--log">
-      <div class="col__header">
-        <div class="col__title-block">
-          {% if annotate_data.assignment %}
-          <h2 class="col__title">{{annotate_data.assignment.name}}</h2>
-          <span class="col__subtitle">{{annotate_data.course.course_name}} &middot; {{annotate_data.course.course_code}}</span>
+  {% call sidebar() %}
+    <div class="sidebar__section-header">
+      <span class="sidebar__label">All courses</span>
+    </div>
+    <div class="sidebar__scroll">
+      {% if annotate_data.courses %}
+      {% for course in annotate_data.courses %}
+      <div class="course-group annotate-course {{ 'is-expanded' if course.is_expanded else '' }}">
+        <button
+          class="annotate-course__toggle"
+          type="button"
+          aria-expanded="{{ 'true' if course.is_expanded else 'false' }}"
+          aria-controls="course-{{course.course_id}}-assignments"
+        >
+          <span class="annotate-course__text">
+            <span class="course-group__code">{{course.course_code}}</span>
+            <span class="course-group__name">{{course.course_name}}</span>
+          </span>
+          <svg class="annotate-course__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 6 15 12 9 18" />
+          </svg>
+        </button>
+        <div id="course-{{course.course_id}}-assignments" {{ '' if course.is_expanded else 'hidden' }}>
+          {% if course.assignments %}
+          <ul class="entity-list entity-list--nested">
+            {% for assignment in course.assignments %}
+            <li>
+              <a
+                class="entity-item {{ 'is-active' if assignment.is_active else '' }}"
+                href="/annotate?course={{course.course_id}}&assignment={{assignment.assignment_id}}"
+              >
+                <span class="entity-item__name">{{assignment.name}}</span>
+                <span class="entity-item__meta">{{assignment.log_count_text}}</span>
+              </a>
+            </li>
+            {% endfor %}
+          </ul>
           {% else %}
-          <h2 class="col__title">Logs</h2>
+          <p class="empty-state empty-state--nested">No assignments for this course.</p>
           {% endif %}
         </div>
-        {% if annotate_data.log_ids %}
-        <div class="log-nav">
-          <button class="btn-secondary btn-secondary--small log-nav__btn" type="button" id="prev-log-btn" title="Previous log (&larr;)">&larr; Prev</button>
-          <span class="log-nav__position" id="log-position" aria-live="polite"></span>
-          <button class="btn-secondary btn-secondary--small log-nav__btn" type="button" id="next-log-btn" title="Next log (&rarr;)">Next &rarr;</button>
-        </div>
-        {% endif %}
       </div>
-      <div class="col__body" id="log-col-body">
-        {# Shown while an assignment's page or a single log is loading. Starts
-           visible when there are logs, since annotate.js fetches the first one
-           right away. #}
-        <div class="log-loader" id="log-loader" role="status" aria-live="polite" {{ '' if annotate_data.log_ids else 'hidden' }}>
-          <span class="spinner" aria-hidden="true"></span>
-          <span class="log-loader__text" id="log-loader-text">Loading log…</span>
-        </div>
-        {% if not annotate_data.assignment %}
-        <p class="empty-state">Select a course and assignment to start annotating.</p>
-        {% elif not annotate_data.log_ids %}
-        <p class="empty-state">No AI logs have been uploaded for this assignment yet.</p>
+      {% endfor %}
+      {% else %}
+      <p class="empty-state empty-state--sidebar">No courses have been created yet.</p>
+      {% endif %}
+    </div>
+  {% endcall %}
+
+  <main class="main main--annotate">
+    <header class="page-header">
+      {{ menu_button() }}
+      <div class="page-header__text col__title-block">
+        {% if annotate_data.assignment %}
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <span class="breadcrumb__item">Annotation</span>
+          <span class="breadcrumb__sep" aria-hidden="true">/</span>
+          <span class="breadcrumb__item breadcrumb__item--code">{{annotate_data.course.course_code}}</span>
+          <span class="breadcrumb__sep" aria-hidden="true">/</span>
+          <span class="breadcrumb__item breadcrumb__item--current">{{annotate_data.course.course_name}}</span>
+        </nav>
+        <h1 class="page-title">{{annotate_data.assignment.name}}</h1>
         {% else %}
-        <div class="log-viewer__toolbar" id="log-toolbar" hidden>
-          <p class="log-viewer__meta" id="log-meta"></p>
-          <div class="log-viewer__actions">
-            <button class="btn-secondary btn-secondary--small" type="button" id="view-original-btn" aria-pressed="false" hidden>View original</button>
-            <button class="btn-secondary btn-secondary--small" type="button" id="edit-log-btn">Edit</button>
-            <button class="btn-secondary btn-secondary--small" type="button" id="cancel-edit-btn" hidden>Cancel</button>
-            <button class="btn-primary btn-primary--small" type="button" id="save-edit-btn" hidden>Save</button>
-          </div>
-        </div>
-        <p class="status log-viewer__edit-status" id="log-edit-status" role="status" aria-live="polite"></p>
-        <p class="log-viewer__original-note" id="original-note" hidden>You're viewing the student's original submission, before any annotator edits.</p>
-        <pre class="log-viewer__body" id="log-body" aria-busy="true" hidden></pre>
-        <textarea class="log-viewer__body log-viewer__editor" id="log-editor" aria-label="Edit log text" spellcheck="false" hidden></textarea>
-        <p class="status is-error" id="log-error" role="alert" hidden></p>
+        <nav class="breadcrumb" aria-label="Breadcrumb"><span class="breadcrumb__item">Annotation</span></nav>
+        <h1 class="page-title">Logs</h1>
         {% endif %}
       </div>
-    </section>
-
-    <!-- ===================== Column 3: Annotation actions ===================== -->
-    <section class="col col--annotations">
-      <div class="col__header">
-        <h2 class="col__title">Annotations</h2>
+      {% if annotate_data.log_ids %}
+      <div class="page-header__actions log-nav">
+        <button class="btn btn--secondary btn--icon-text log-nav__btn" type="button" id="prev-log-btn" title="Previous log (&larr;)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+          Prev
+        </button>
+        <span class="log-nav__position" id="log-position" aria-live="polite"></span>
+        <button class="btn btn--secondary btn--icon-text log-nav__btn" type="button" id="next-log-btn" title="Next log (&rarr;)">
+          Next
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
       </div>
-      <div class="col__body">
-        {% if annotate_data.log_ids %}
-        <div class="annotation-section">
-          <h3 class="field__label">Tags</h3>
-          <div class="tag-chips" id="applied-tags"></div>
-          <div class="tag-combobox" id="tag-combobox">
-            <input
-              class="field__input field__input--compact"
-              type="text"
-              id="tag-input"
-              placeholder="Add or create a tag&hellip;"
-              autocomplete="off"
-              maxlength="60"
-              role="combobox"
-              aria-expanded="false"
-              aria-controls="tag-suggestions"
-              aria-autocomplete="list"
-            />
-            <ul class="tag-suggestions" id="tag-suggestions" role="listbox" hidden></ul>
-          </div>
-          <p class="status" id="tag-status" role="status" aria-live="polite"></p>
-        </div>
+      {% endif %}
+    </header>
 
-        <div class="annotation-section">
-          <h3 class="field__label">Comments</h3>
-          <ul class="comment-list" id="comment-list"></ul>
-          <form id="comment-form" class="comment-form">
-            <textarea
-              class="field__input field__input--compact comment-form__input"
-              id="comment-input"
-              rows="3"
-              maxlength="5000"
-              placeholder="Comment on this log&hellip;"
-              required
-            ></textarea>
-            <div class="comment-form__row">
-              <span class="comment-form__hint">&#8984;/Ctrl + Enter to post</span>
-              <button class="btn-primary btn-primary--small" type="submit" id="comment-submit-btn">Comment</button>
+    <div class="annotate-grid">
+      <section class="col--log" aria-label="Log viewer">
+        <div class="col__body log-pane" id="log-col-body">
+          {# Shown while an assignment's page or a single log is loading. Starts
+             visible when there are logs, since annotate.js fetches the first one
+             right away. #}
+          <div class="log-loader" id="log-loader" role="status" aria-live="polite" {{ '' if annotate_data.log_ids else 'hidden' }}>
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="log-loader__text" id="log-loader-text">Loading log…</span>
+          </div>
+          {% if not annotate_data.assignment %}
+          <p class="empty-state">Select a course and assignment to start annotating.</p>
+          {% elif not annotate_data.log_ids %}
+          <p class="empty-state">No AI logs have been uploaded for this assignment yet.</p>
+          {% else %}
+          <div class="log-viewer__toolbar" id="log-toolbar" hidden>
+            <p class="log-viewer__meta" id="log-meta"></p>
+            <div class="log-viewer__actions">
+              <button class="btn btn--secondary btn--sm" type="button" id="view-original-btn" aria-pressed="false" hidden>View original</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="edit-log-btn">Edit</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="cancel-edit-btn" hidden>Cancel</button>
+              <button class="btn btn--primary btn--sm" type="button" id="save-edit-btn" hidden>Save</button>
             </div>
-            <p class="status" id="comment-status" role="status" aria-live="polite"></p>
-          </form>
+          </div>
+          <p class="status log-viewer__edit-status" id="log-edit-status" role="status" aria-live="polite"></p>
+          <p class="log-viewer__original-note" id="original-note" hidden>You're viewing the student's original submission, before any annotator edits.</p>
+          <pre class="log-viewer__body" id="log-body" aria-busy="true" hidden></pre>
+          <textarea class="log-viewer__body log-viewer__editor" id="log-editor" aria-label="Edit log text" spellcheck="false" hidden></textarea>
+          <p class="status is-error" id="log-error" role="alert" hidden></p>
+          {% endif %}
         </div>
-        {% else %}
-        <p class="empty-state">Open a log to tag it and leave comments.</p>
-        {% endif %}
-      </div>
-    </section>
+      </section>
 
-  </div>
+      <aside class="annotate-panel col--annotations" aria-label="Annotations">
+        <div class="annotate-panel__header">
+          <h2 class="panel__title">Annotations</h2>
+        </div>
+        <div class="col__body annotate-panel__body">
+          {% if annotate_data.log_ids %}
+          <div class="annotation-section">
+            <h3 class="field__label">Tags</h3>
+            <div class="tag-chips" id="applied-tags"></div>
+            <div class="tag-combobox" id="tag-combobox">
+              <input
+                class="field__input field__input--compact"
+                type="text"
+                id="tag-input"
+                placeholder="Add or create a tag&hellip;"
+                autocomplete="off"
+                maxlength="60"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="tag-suggestions"
+                aria-autocomplete="list"
+              />
+              <ul class="tag-suggestions" id="tag-suggestions" role="listbox" hidden></ul>
+            </div>
+            <p class="status" id="tag-status" role="status" aria-live="polite"></p>
+          </div>
+
+          <div class="annotation-section">
+            <h3 class="field__label">Comments</h3>
+            <ul class="comment-list" id="comment-list"></ul>
+            <form id="comment-form" class="comment-form">
+              <textarea
+                class="field__input field__input--compact comment-form__input"
+                id="comment-input"
+                rows="3"
+                maxlength="5000"
+                placeholder="Comment on this log&hellip;"
+                required
+              ></textarea>
+              <div class="comment-form__row">
+                <span class="comment-form__hint">&#8984;/Ctrl + Enter to post</span>
+                <button class="btn btn--primary btn--sm" type="submit" id="comment-submit-btn">Comment</button>
+              </div>
+              <p class="status" id="comment-status" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+          {% else %}
+          <p class="empty-state">Open a log to tag it and leave comments.</p>
+          {% endif %}
+        </div>
+      </aside>
+    </div>
+  </main>
+
+</div>
 
   <script id="annotate-data" type="application/json">{{ {'log_ids': annotate_data.log_ids, 'tags': tags} | tojson }}</script>
   <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="{{ url_for('static', filename='js/shell.js') }}"></script>
   <script src="{{ url_for('static', filename='js/annotate.js') }}"></script>
 </body>
 </html>

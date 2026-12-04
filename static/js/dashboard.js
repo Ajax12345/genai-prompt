@@ -18,7 +18,7 @@ $(function () {
     }
   }
 
-  $("#new-course-btn").on("click", function () {
+  $("#new-course-btn, [data-new-course]").on("click", function () {
     openModal($("#new-course-overlay"));
   });
 
@@ -29,7 +29,7 @@ $(function () {
   // which course the modal applies to.
   $("[data-new-assignment]").on("click", function () {
     const courseId = $(this).data("course-id");
-    const courseLabel = $(this)
+    const courseLabel = $(this).data("course-label") || $(this)
       .closest(".course-group")
       .find(".course-group__code")
       .text();
@@ -280,9 +280,16 @@ $(function () {
     const $btn = $(this);
 
     function onCopied() {
-      const original = $btn.text();
-      $btn.text("Copied!");
-      setTimeout(() => $btn.text(original), 1500);
+      const $label = $btn.find(".btn__label");
+      const $target = $label.length ? $label : $btn;
+      if ($btn.hasClass("is-copied")) return;
+      const original = $target.text();
+      $target.text("Copied!");
+      $btn.addClass("is-copied");
+      setTimeout(() => {
+        $target.text(original);
+        $btn.removeClass("is-copied");
+      }, 1500);
     }
 
     if (navigator.clipboard && window.isSecureContext) {
@@ -293,5 +300,38 @@ $(function () {
       document.execCommand("copy");
       onCopied();
     }
+  });
+
+  /* ------------------------------------------------------------------
+     Search + AI-usage filter for the submissions table
+     ------------------------------------------------------------------ */
+  const $search = $("#submission-search");
+  const $noMatch = $("#submissions-no-match");
+  let aiFilter = "all";
+
+  function applySubmissionFilters() {
+    const query = ($search.val() || "").trim().toLowerCase();
+    let visible = 0;
+
+    $submissionsTable.find("tbody tr").each(function () {
+      const $row = $(this);
+      const email = ($row.data("email") || "").toString().toLowerCase();
+      const matches =
+        (!query || email.indexOf(query) !== -1) &&
+        (aiFilter === "all" || $row.attr("data-used-ai") === aiFilter);
+      $row.prop("hidden", !matches);
+      if (matches) visible += 1;
+    });
+
+    $noMatch.prop("hidden", visible > 0);
+  }
+
+  $search.on("input", applySubmissionFilters);
+
+  $("[data-ai-filter]").on("click", function () {
+    aiFilter = $(this).data("ai-filter");
+    $("[data-ai-filter]").removeClass("is-active").attr("aria-pressed", "false");
+    $(this).addClass("is-active").attr("aria-pressed", "true");
+    applySubmissionFilters();
   });
 });
