@@ -744,6 +744,228 @@ class Annotation:
 
         return {'success': True, **cls._annotations(prompt_id, annotator_id)}
 
+    @classmethod
+    def get_comments(cls, annotator_id:str, prompt_id:str) -> dict:
+        if not cls._log_exists(prompt_id):
+            return {'success': False, 'error': 'Log not found.'}
+
+        return {'success': True, 'comments': cls._annotations(prompt_id, annotator_id)['comments']}
+
+    # ------------------------------------------------------------------
+    # Tasks: overview of annotation progress, the table of annotated logs,
+    # and "start annotating" (the first log nobody has touched yet).
+    # ------------------------------------------------------------------
+    TASKS_PAGE_SIZE = 25
+    TAG_COLOR_COUNT = 8  # keep in sync with TAG_COLOR_COUNT in annotate.js
+
+    # Every annotation action on a log, as (prompt_id, annotator, added):
+    # tags applied, comments, and edits to the log text. A log with no rows
+    # here has not been annotated in any way.
+    ACTIVITY = '''
+        select lta.prompt_id, lta.annotator::text annotator, lta.added from log_tag_annotations lta
+        union all
+        select lc.prompt_id, lc.annotator::text, lc.added from log_comments lc
+        union all
+        select ep.id, e ->> 'annotator', (e ->> 'added')::timestamptz
+        from prompts ep, jsonb_array_elements(coalesce(ep.data -> 'ai_log_edits', '[]'::jsonb)) e
+    '''
+
+    # Logs numbered within their assignment in the same order the annotation
+    # view walks them (added, id), so log_index matches /annotate?log=N.
+    LOGS = f'''
+        select p.id, p.assignment, p.added,
+            row_number() over (partition by p.assignment order by p.added, p.id) log_index
+        from prompts p where {HAS_LOG}
+    '''
+
+    @classmethod
+    def tag_color(cls, tag_id:str) -> str:
+        '''Same hash as tagColorClass() in annotate.js.'''
+        h = 0
+        for ch in tag_id:
+            h = (h * 31 + ord(ch)) & 0xFFFFFFFF
+
+        return f'tag-color-{h % cls.TAG_COLOR_COUNT}'
+
+    @classmethod
+    def _task_filters(cls, course_id:str = None, assignment_id:str = None, tag_id:str = None) -> tuple:
+        '''
+        SQL "and ..." clauses (over aliases l, a, c) plus their values.
+        Ids that aren't valid uuids are ignored rather than erroring.
+        '''
+        clauses, vals = [], []
+        if course_id and cls._valid_uuid(course_id):
+            clauses.append('c.id = %s')
+            vals.append(course_id)
+
+        if assignment_id and cls._valid_uuid(assignment_id):
+            clauses.append('a.id = %s')
+            vals.append(assignment_id)
+
+        if tag_id and cls._valid_uuid(tag_id):
+            clauses.append('exists (select 1 from log_tag_annotations ft where ft.prompt_id = l.id and ft.log_tag = %s)')
+            vals.append(tag_id)
+
+        return ''.join(f' and {c}' for c in clauses), vals
+
+    @staticmethod
+    def _page_links(page:int, pages:int) -> list:
+        '''Page numbers to show, with None where a gap (…) goes.'''
+        shown = sorted({1, pages, *range(max(1, page - 1), min(pages, page + 1) + 1)})
+        links = []
+        for n in shown:
+            if links and n - links[-1] > 1:
+                links.append(None)
+            links.append(n)
+
+        return links
+
+    @classmethod
+    def task_overview(cls) -> dict:
+        '''
+        Every course with its assignments, each with its number of logs and
+        how many of those have not been annotated yet, plus overall totals.
+        '''
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'''
+                select c.id::text course_id, c.data ->> 'code' course_code, c.data ->> 'name' course_name,
+                    a.id::text assignment_id, a.data ->> 'name' assignment_name,
+                    count(l.id) log_count,
+                    count(l.id) filter (where ann.prompt_id is null) remaining
+                from courses c
+                left join assignments a on a.course = c.id
+                left join ({cls.LOGS}) l on l.assignment = a.id
+                left join (select distinct act.prompt_id from ({cls.ACTIVITY}) act) ann on ann.prompt_id = l.id
+                group by c.id, a.id
+                order by c.data ->> 'code', c.added, a.added nulls first
+            ''')
+
+            rows = [dict(i) for i in db]
+
+        courses = {}
+        for r in rows:
+            course = courses.setdefault(r['course_id'], {
+                'course_id': r['course_id'],
+                'course_code': r['course_code'],
+                'course_name': r['course_name'],
+                'log_count': 0,
+                'remaining': 0,
+                'assignments': [],
+            })
+            if r['assignment_id'] is None:
+                continue  # a course with no assignments yet
+
+            course['log_count'] += r['log_count']
+            course['remaining'] += r['remaining']
+            course['assignments'].append({
+                'assignment_id': r['assignment_id'],
+                'name': r['assignment_name'],
+                'log_count': r['log_count'],
+                'remaining': r['remaining'],
+            })
+
+        courses = list(courses.values())
+        total = sum(c['log_count'] for c in courses)
+        remaining = sum(c['remaining'] for c in courses)
+
+        return {
+            'courses': courses,
+            'total': total,
+            'remaining': remaining,
+            'annotated': total - remaining,
+            'percentage': round((total - remaining) / (total or 1) * 100),
+        }
+
+    @classmethod
+    def list_tasks(cls, course_id:str = None, assignment_id:str = None, tag_id:str = None, page:int = 1) -> dict:
+        '''
+        One page of the logs that have been annotated in any way (tagged,
+        commented on or edited), most recently active first, optionally
+        filtered by course, assignment and tag.
+        '''
+        where, vals = cls._task_filters(course_id, assignment_id, tag_id)
+        base = f'''
+            from ({cls.LOGS}) l
+            join assignments a on a.id = l.assignment
+            join courses c on c.id = a.course
+            join (
+                select act.prompt_id, max(act.added) last_activity
+                from ({cls.ACTIVITY}) act group by act.prompt_id
+            ) la on la.prompt_id = l.id
+            where true {where}
+        '''
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'select count(*) n {base}', vals)
+            total = db.fetchone()['n']
+
+            pages = max(1, math.ceil(total / cls.TASKS_PAGE_SIZE))
+            page = min(max(1, page), pages)
+            offset = (page - 1) * cls.TASKS_PAGE_SIZE
+
+            db.execute(f'''
+                select l.id::text log_id, l.log_index, la.last_activity,
+                    c.id::text course_id, c.data ->> 'code' course_code, c.data ->> 'name' course_name,
+                    a.id::text assignment_id, a.data ->> 'name' assignment_name,
+                    coalesce((
+                        select jsonb_agg(jsonb_build_object('tag_id', t.id::text, 'name', t.name) order by lower(t.name))
+                        from log_tags t
+                        where exists (select 1 from log_tag_annotations x where x.log_tag = t.id and x.prompt_id = l.id)
+                    ), '[]'::jsonb) tags,
+                    (select count(*) from log_comments lc where lc.prompt_id = l.id) comment_count,
+                    coalesce((
+                        select jsonb_agg(distinct coalesce(u.data ->> 'name', u.data ->> 'email'))
+                        from ({cls.ACTIVITY}) act
+                        join users u on u.id::text = act.annotator
+                        where act.prompt_id = l.id
+                    ), '[]'::jsonb) annotators
+                {base}
+                order by la.last_activity desc, l.id
+                limit %s offset %s
+            ''', [*vals, cls.TASKS_PAGE_SIZE, offset])
+
+            rows = [dict(i) for i in db]
+
+        for r in rows:
+            r['last_activity'] = cls._fmt_ts(r['last_activity'])
+            r['annotators'] = sorted(r['annotators'], key=str.lower)
+            for t in r['tags']:
+                t['color'] = cls.tag_color(t['tag_id'])
+
+        return {
+            'rows': rows,
+            'total': total,
+            'page': page,
+            'pages': pages,
+            'page_links': cls._page_links(page, pages),
+            'first': offset + 1 if total else 0,
+            'last': offset + len(rows),
+        }
+
+    @classmethod
+    def first_unannotated(cls, course_id:str = None, assignment_id:str = None) -> dict | None:
+        '''
+        Where to start annotating: the first log (in course, assignment, log
+        order) with no tags, comments or edits, within the given course /
+        assignment if any. None when every such log has been annotated.
+        '''
+        where, vals = cls._task_filters(course_id, assignment_id)
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute(f'''
+                select c.id::text course_id, a.id::text assignment_id, l.log_index
+                from ({cls.LOGS}) l
+                join assignments a on a.id = l.assignment
+                join courses c on c.id = a.course
+                where not exists (select 1 from ({cls.ACTIVITY}) act where act.prompt_id = l.id) {where}
+                order by c.data ->> 'code', c.added, a.added, l.log_index
+                limit 1
+            ''', vals)
+
+            row = db.fetchone()
+
+        return dict(row) if row else None
+
 if __name__ == '__main__':
     '''
     Users.add_user(

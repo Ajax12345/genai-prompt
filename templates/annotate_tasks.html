@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Annotation Tasks</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}" />
+</head>
+<body class="dashboard-body">
+{% from '_shell.html' import sidebar, menu_button with context %}
+
+{% macro initials(name) -%}
+  {%- set _p = (name or '?').split() -%}
+  {{- (_p[0][0] ~ (_p[-1][0] if _p | length > 1 else '')) | upper -}}
+{%- endmacro %}
+
+{% set _has_filters = filters.course or filters.assignment or filters.tag %}
+
+<div class="app-shell">
+
+  {% call sidebar() %}
+    <div class="sidebar__section-header">
+      <span class="sidebar__label">Progress by course</span>
+    </div>
+    <div class="sidebar__scroll">
+      {% for course in overview.courses %}
+      <div class="course-group">
+        <a class="course-group__header course-group__header--link {{ 'is-active' if filters.course == course.course_id and not filters.assignment else '' }}"
+           href="{{ url_for('annotate_tasks', course = course.course_id, tag = filters.tag) }}">
+          <span class="course-group__code">{{course.course_code}}</span>
+          <span class="course-group__name">{{course.course_name}}</span>
+        </a>
+        {% if not course.assignments %}
+        <p class="empty-state empty-state--nested">No assignments yet.</p>
+        {% endif %}
+        <ul class="entity-list entity-list--nested">
+          {% for a in course.assignments %}
+          <li>
+            <a class="entity-item {{ 'is-active' if filters.assignment == a.assignment_id else '' }}"
+               href="{{ url_for('annotate_tasks', course = course.course_id, assignment = a.assignment_id, tag = filters.tag) }}">
+              <span class="entity-item__name">{{a.name}}</span>
+              {% if a.log_count and not a.remaining %}
+              <span class="entity-item__meta entity-item__meta--done" title="Every log annotated">Done</span>
+              {% else %}
+              <span class="entity-item__meta" title="{{a.remaining}} of {{a.log_count}} logs left to annotate">{{a.remaining}} left</span>
+              {% endif %}
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% else %}
+      <p class="empty-state empty-state--sidebar">No assignments have been created yet.</p>
+      {% endfor %}
+    </div>
+  {% endcall %}
+
+  <main class="main">
+    <header class="page-header">
+      {{ menu_button() }}
+      <div class="page-header__text">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a class="breadcrumb__item breadcrumb__link" href="{{ url_for('annotate_tasks') }}">Annotation</a>
+          <span class="breadcrumb__sep" aria-hidden="true">/</span>
+          <span class="breadcrumb__item breadcrumb__item--current">Tasks</span>
+        </nav>
+        <h1 class="page-title">Annotation tasks</h1>
+      </div>
+      <div class="page-header__actions">
+        <a class="btn btn--primary" href="{{ url_for('annotate_start') }}" {% if not overview.remaining %}aria-disabled="true"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+          Start annotating
+        </a>
+      </div>
+    </header>
+
+    <div class="page-content">
+
+      {% if start_empty %}
+      <div class="notice" role="status">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        <span>Every log in that selection has already been annotated. Pick another course or assignment to keep going.</span>
+        <a class="notice__close" href="{{ url_for('annotate_tasks', course = filters.course, assignment = filters.assignment, tag = filters.tag) }}" aria-label="Dismiss">&times;</a>
+      </div>
+      {% endif %}
+
+      <!-- ===================== Progress + start ===================== -->
+      <section class="tasks-hero">
+        <article class="progress-card">
+          <div class="kpi-card__head">
+            <span class="kpi-card__label">Annotation progress</span>
+            <span class="kpi-card__icon kpi-card__icon--cyan" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </span>
+          </div>
+          <p class="progress-card__value">
+            {{overview.annotated}}<span class="progress-card__of"> / {{overview.total}}</span>
+          </p>
+          <p class="kpi-card__sub">logs annotated across all courses</p>
+          <div class="meter meter--lg" aria-hidden="true"><span class="meter__fill meter__fill--cyan" style="width: {{overview.percentage}}%"></span></div>
+          <div class="progress-card__stats">
+            <span><strong>{{overview.percentage}}%</strong> complete</span>
+            <span><strong>{{overview.remaining}}</strong> left to annotate</span>
+          </div>
+        </article>
+
+        <article class="start-card">
+          <div class="start-card__head">
+            <h2 class="start-card__title">Start annotating</h2>
+            <p class="start-card__desc">Jump to the first log nobody has tagged, commented on or edited yet. Narrow it to a course or assignment, or leave both open to start anywhere.</p>
+          </div>
+          <form class="start-card__form" method="get" action="{{ url_for('annotate_start') }}" data-course-form>
+            <div class="field">
+              <label class="field__label" for="start-course">Course</label>
+              <select class="field__input field__select" id="start-course" name="course" data-course-select data-selected="{{ request.args.get('start_course') or '' }}">
+                <option value="">All courses ({{overview.remaining}} left)</option>
+                {% for course in overview.courses %}
+                <option value="{{course.course_id}}">{{course.course_code}} &middot; {{course.course_name}} ({{course.remaining}} left)</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="start-assignment">Assignment</label>
+              <select class="field__input field__select" id="start-assignment" name="assignment" data-assignment-select data-show-remaining data-selected="{{ request.args.get('start_assignment') or '' }}">
+                <option value="">All assignments</option>
+              </select>
+            </div>
+            <button class="btn btn--primary start-card__btn" type="submit">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+              Start
+            </button>
+          </form>
+        </article>
+      </section>
+
+      <!-- ===================== Annotated logs ===================== -->
+      <section class="panel">
+        <div class="panel__header">
+          <div>
+            <h2 class="panel__title">
+              Annotated logs
+              <span class="count-badge">{{tasks.total}}</span>
+            </h2>
+            <p class="panel__subtitle">Logs that have been tagged, commented on or edited, most recently active first</p>
+          </div>
+          <form class="panel__tools filters" method="get" action="{{ url_for('annotate_tasks') }}" id="tasks-filter-form" data-course-form>
+            <select class="filter-select" name="course" aria-label="Filter by course" data-course-select data-selected="{{ filters.course or '' }}">
+              <option value="">All courses</option>
+              {% for course in overview.courses %}
+              <option value="{{course.course_id}}">{{course.course_code}} &middot; {{course.course_name}}</option>
+              {% endfor %}
+            </select>
+            <select class="filter-select" name="assignment" aria-label="Filter by assignment" data-assignment-select data-selected="{{ filters.assignment or '' }}">
+              <option value="">All assignments</option>
+            </select>
+            <select class="filter-select" name="tag" aria-label="Filter by tag">
+              <option value="">All tags</option>
+              {% for tag in tags %}
+              <option value="{{tag.tag_id}}" {{ 'selected' if filters.tag == tag.tag_id else '' }}>{{tag.name}}</option>
+              {% endfor %}
+            </select>
+            <noscript><button class="btn btn--secondary btn--sm" type="submit">Apply</button></noscript>
+            {% if _has_filters %}
+            <a class="btn btn--secondary btn--sm filters__clear" href="{{ url_for('annotate_tasks') }}">Clear</a>
+            {% endif %}
+          </form>
+        </div>
+
+        {% if tasks.rows %}
+        <div class="table-wrap">
+          <table class="submissions-table tasks-table">
+            <thead>
+              <tr>
+                <th>Log</th>
+                <th>Course</th>
+                <th>Assignment</th>
+                <th>Tags</th>
+                <th>Comments</th>
+                <th>Annotators</th>
+                <th class="submissions-table__actions"><span class="visually-hidden">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in tasks.rows %}
+              {% set _open_href = url_for('annotate_dashboard', course = row.course_id, assignment = row.assignment_id, log = row.log_index) %}
+              <tr>
+                <td>
+                  <span class="task-log">
+                    <span class="task-log__num">Log #{{row.log_index}}</span>
+                    <span class="task-log__time" title="Last annotation activity">{{row.last_activity}}</span>
+                  </span>
+                </td>
+                <td>
+                  <span class="task-course">
+                    <span class="task-course__code">{{row.course_code}}</span>
+                    <span class="task-course__name">{{row.course_name}}</span>
+                  </span>
+                </td>
+                <td class="task-assignment">{{row.assignment_name}}</td>
+                <td>
+                  {% if row.tags %}
+                  <span class="tag-chips tag-chips--table">
+                    {% for tag in row.tags %}
+                    <a class="tag-chip tag-chip--static {{tag.color}}"
+                       href="{{ url_for('annotate_tasks', course = filters.course, assignment = filters.assignment, tag = tag.tag_id) }}"
+                       title="Show logs tagged “{{tag.name}}”">
+                      <span class="tag-chip__name">{{tag.name}}</span>
+                    </a>
+                    {% endfor %}
+                  </span>
+                  {% else %}
+                  <span class="muted">No tags</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <button
+                    class="comment-count-btn"
+                    type="button"
+                    data-view-comments
+                    data-log-id="{{row.log_id}}"
+                    data-context="{{row.course_code}} · {{row.assignment_name}} · Log #{{row.log_index}}"
+                    data-open-href="{{ _open_href }}"
+                    {% if not row.comment_count %}disabled{% endif %}
+                    aria-label="View {{row.comment_count}} comment{{ '' if row.comment_count == 1 else 's' }}"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span>{{row.comment_count}}</span>
+                  </button>
+                </td>
+                <td>
+                  <span class="annotators">
+                    <span class="avatar-stack" aria-hidden="true">
+                      {% for name in row.annotators[:3] %}
+                      <span class="avatar-stack__item" title="{{name}}">{{ initials(name) }}</span>
+                      {% endfor %}
+                      {% if row.annotators | length > 3 %}
+                      <span class="avatar-stack__item avatar-stack__item--more">+{{ row.annotators | length - 3 }}</span>
+                      {% endif %}
+                    </span>
+                    <span class="annotators__names">{{ row.annotators | join(', ') }}</span>
+                  </span>
+                </td>
+                <td class="submissions-table__actions">
+                  <a class="view-log-btn" href="{{ _open_href }}">Open</a>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if tasks.pages > 1 %}
+        <nav class="pagination" aria-label="Pagination">
+          <p class="pagination__summary">Showing <strong>{{tasks.first}}–{{tasks.last}}</strong> of <strong>{{tasks.total}}</strong></p>
+          <div class="pagination__pages">
+            {% if tasks.page > 1 %}
+            <a class="pagination__btn" href="{{ url_for('annotate_tasks', course = filters.course, assignment = filters.assignment, tag = filters.tag, page = tasks.page - 1) }}" aria-label="Previous page">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            </a>
+            {% else %}
+            <span class="pagination__btn is-disabled" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </span>
+            {% endif %}
+
+            {% for n in tasks.page_links %}
+              {% if n is none %}
+              <span class="pagination__gap" aria-hidden="true">&hellip;</span>
+              {% elif n == tasks.page %}
+              <span class="pagination__btn is-current" aria-current="page">{{n}}</span>
+              {% else %}
+              <a class="pagination__btn" href="{{ url_for('annotate_tasks', course = filters.course, assignment = filters.assignment, tag = filters.tag, page = n) }}">{{n}}</a>
+              {% endif %}
+            {% endfor %}
+
+            {% if tasks.page < tasks.pages %}
+            <a class="pagination__btn" href="{{ url_for('annotate_tasks', course = filters.course, assignment = filters.assignment, tag = filters.tag, page = tasks.page + 1) }}" aria-label="Next page">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </a>
+            {% else %}
+            <span class="pagination__btn is-disabled" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            {% endif %}
+          </div>
+        </nav>
+        {% elif tasks.total %}
+        <p class="pagination pagination__summary">Showing all <strong>{{tasks.total}}</strong></p>
+        {% endif %}
+
+        {% else %}
+        <div class="panel-empty">
+          <span class="panel-empty__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          </span>
+          {% if _has_filters %}
+          <p class="panel-empty__title">No annotated logs match these filters</p>
+          <p class="panel-empty__text">Try a different course, assignment or tag, or <a href="{{ url_for('annotate_tasks') }}">clear the filters</a>.</p>
+          {% else %}
+          <p class="panel-empty__title">Nothing annotated yet</p>
+          <p class="panel-empty__text">Logs show up here once someone tags, comments on or edits them. Use <strong>Start annotating</strong> to pick up the first one.</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+    </div>
+  </main>
+</div>
+
+  <!-- ===================== Comments modal ===================== -->
+  <div class="modal-overlay" id="comments-modal-overlay" hidden>
+    <div class="modal modal--comments" role="dialog" aria-modal="true" aria-labelledby="comments-modal-title">
+      <div class="modal__header">
+        <div>
+          <h2 class="modal__title" id="comments-modal-title">Comments</h2>
+          <p class="modal__subtitle" id="comments-modal-context"></p>
+        </div>
+        <button class="modal__close-x" type="button" data-close-modal aria-label="Close">&times;</button>
+      </div>
+      <div class="comments-modal__body">
+        <div class="log-loader log-loader--compact" id="comments-loader" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="log-loader__text">Loading comments…</span>
+        </div>
+        <ul class="comment-list" id="comments-modal-list"></ul>
+        <p class="status is-error" id="comments-modal-error" role="alert" hidden></p>
+      </div>
+      <div class="modal__actions">
+        <button class="btn btn--secondary" type="button" data-close-modal>Close</button>
+        <a class="btn btn--primary" id="comments-modal-open" href="#">Open log</a>
+      </div>
+    </div>
+  </div>
+
+  <script id="tasks-data" type="application/json">{{ {'courses': overview.courses} | tojson }}</script>
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="{{ url_for('static', filename='js/shell.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/annotate_tasks.js') }}"></script>
+</body>
+</html>

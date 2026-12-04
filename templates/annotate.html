@@ -73,7 +73,7 @@
       <div class="page-header__text col__title-block">
         {% if annotate_data.assignment %}
         <nav class="breadcrumb" aria-label="Breadcrumb">
-          <span class="breadcrumb__item">Annotation</span>
+          <a class="breadcrumb__item breadcrumb__link" href="{{ url_for('annotate_tasks') }}">Annotation</a>
           <span class="breadcrumb__sep" aria-hidden="true">/</span>
           <span class="breadcrumb__item breadcrumb__item--code">{{annotate_data.course.course_code}}</span>
           <span class="breadcrumb__sep" aria-hidden="true">/</span>
@@ -81,7 +81,7 @@
         </nav>
         <h1 class="page-title">{{annotate_data.assignment.name}}</h1>
         {% else %}
-        <nav class="breadcrumb" aria-label="Breadcrumb"><span class="breadcrumb__item">Annotation</span></nav>
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a class="breadcrumb__item breadcrumb__link" href="{{ url_for('annotate_tasks') }}">Annotation</a></nav>
         <h1 class="page-title">Logs</h1>
         {% endif %}
       </div>
@@ -173,7 +173,6 @@
                 required
               ></textarea>
               <div class="comment-form__row">
-                <span class="comment-form__hint">&#8984;/Ctrl + Enter to post</span>
                 <button class="btn btn--primary btn--sm" type="submit" id="comment-submit-btn">Comment</button>
               </div>
               <p class="status" id="comment-status" role="status" aria-live="polite"></p>

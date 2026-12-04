@@ -245,6 +245,65 @@ def api_annotate_add_comment(log_id:str) -> tuple:
         app_handlers.Annotation.add_comment(flask.session['user']['id'], log_id, payload.get('comment'))
     )
 
+@app.route('/api/annotate/log/<log_id>/comments', methods = ['GET'])
+@api_is_annotator
+def api_annotate_comments(log_id:str) -> tuple:
+    return _annotation_response(
+        app_handlers.Annotation.get_comments(flask.session['user']['id'], log_id),
+        404
+    )
+
+@app.route('/annotate/tasks', methods = ['GET'])
+@is_annotator
+def annotate_tasks() -> str:
+    args = flask.request.args
+    filters = {
+        'course': args.get('course') or None,
+        'assignment': args.get('assignment') or None,
+        'tag': args.get('tag') or None,
+    }
+
+    return flask.render_template(
+        'annotate_tasks.html',
+        user = flask.session['user']['data'],
+        active_view = 'tasks',
+        is_annotator = True,
+        filters = filters,
+        overview = app_handlers.Annotation.task_overview(),
+        tasks = app_handlers.Annotation.list_tasks(
+            course_id = filters['course'],
+            assignment_id = filters['assignment'],
+            tag_id = filters['tag'],
+            page = args.get('page', 1, type = int),
+        ),
+        tags = app_handlers.Annotation.list_tags(),
+        start_empty = args.get('start_empty') == '1',
+    )
+
+@app.route('/annotate/start', methods = ['GET'])
+@is_annotator
+def annotate_start() -> Any:
+    '''
+    Jump to the first log nobody has annotated yet, optionally within a
+    course / assignment. If there isn't one, go back to the tasks page and
+    say so.
+    '''
+    course_id = flask.request.args.get('course') or None
+    assignment_id = flask.request.args.get('assignment') or None
+
+    start = app_handlers.Annotation.first_unannotated(course_id, assignment_id)
+    if start is None:
+        return flask.redirect(flask.url_for(
+            'annotate_tasks', start_course = course_id, start_assignment = assignment_id, start_empty = 1
+        ))
+
+    return flask.redirect(flask.url_for(
+        'annotate_dashboard',
+        course = start['course_id'],
+        assignment = start['assignment_id'],
+        log = start['log_index'],
+    ))
+
 @app.route('/instructor/logout', methods = ['GET'])
 def instructor_logout() -> str:
     flask.session.clear()

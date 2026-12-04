@@ -63,6 +63,15 @@
       </svg>
       <span>Annotation</span>
     </a>
+    <a class="nav-item {{ 'is-active' if _view == 'tasks' else '' }}"
+       href="{{ url_for('annotate_tasks') }}"
+       {% if _view == 'tasks' %}aria-current="page"{% endif %}>
+      <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 11l3 3L22 4"/>
+        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+      </svg>
+      <span>Annotation Tasks</span>
+    </a>
     {% endif %}
   </nav>
 
