@@ -205,6 +205,127 @@ $(function () {
   });
 
   /* ------------------------------------------------------------------
+     Delete course / assignment — one shared confirmation modal. The
+     trigger buttons carry everything the prompt needs as data-*; the
+     server re-checks ownership and the course submission limit.
+     ------------------------------------------------------------------ */
+  const MAX_DELETABLE_SUBMISSIONS = 12;
+  const $deleteOverlay = $("#delete-overlay");
+  const $deleteForm = $("#delete-form");
+  const $deleteConfirmBtn = $("#delete-confirm-btn");
+  const $deleteCancelBtn = $("#delete-cancel-btn");
+
+  function plural(n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  }
+
+  // `request` is null when the action isn't allowed: the modal then only
+  // explains why, with a single Close button.
+  function openDeleteModal(title, message, confirmLabel, request) {
+    $("#delete-title").text(title);
+    $("#delete-message").text(message);
+    $deleteForm.data("request", request);
+    $deleteConfirmBtn.text(confirmLabel).prop("disabled", false).prop("hidden", !request);
+    $deleteCancelBtn.text(request ? "Cancel" : "Close");
+    setStatus($deleteForm, "", null);
+
+    $deleteOverlay.prop("hidden", false);
+    // Default focus on Cancel so a stray Enter doesn't delete anything.
+    $deleteCancelBtn.trigger("focus");
+  }
+
+  $(document).on("click", "[data-delete-assignment]", function () {
+    const $btn = $(this);
+    const name = $("#assignment-title").text().trim();
+    const count = Number($btn.data("submission-count")) || 0;
+    const courseId = $btn.data("course-id");
+
+    if ($btn.data("can-delete") !== true) {
+      openDeleteModal(
+        "This assignment can't be deleted",
+        `"${name}" has ${plural(count, "prompt submission")}. Only assignments with ` +
+          `${MAX_DELETABLE_SUBMISSIONS} or fewer submissions can be deleted.`,
+        "",
+        null
+      );
+      return;
+    }
+
+    openDeleteModal(
+      "Delete assignment?",
+      `"${name}" and ${count ? "all " : ""}${plural(count, "collected prompt submission")} ` +
+        "will be permanently deleted, and its disclosure form link will stop working. This can't be undone.",
+      "Delete assignment",
+      {
+        url: "/api/instructor/delete-assignment",
+        payload: { assignment_id: $btn.data("assignment-id") },
+        redirect: "/instructor/dashboard?course=" + encodeURIComponent(courseId),
+      }
+    );
+  });
+
+  $(document).on("click", "[data-delete-course]", function (event) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const $btn = $(this);
+    const label = [$btn.data("course-code"), $btn.data("course-name")].filter(Boolean).join(" · ");
+    const submissions = Number($btn.data("submission-count")) || 0;
+    const assignments = Number($btn.data("assignment-count")) || 0;
+
+    if ($btn.data("can-delete") !== true) {
+      openDeleteModal(
+        "This course can't be deleted",
+        `${label} has ${plural(submissions, "prompt submission")}. Only courses with ` +
+          `${MAX_DELETABLE_SUBMISSIONS} or fewer submissions can be deleted.`,
+        "",
+        null
+      );
+      return;
+    }
+
+    openDeleteModal(
+      "Delete course?",
+      `${label}, its ${plural(assignments, "assignment")}, and ${submissions ? "all " : ""}` +
+        `${plural(submissions, "collected prompt submission")} will be permanently deleted. This can't be undone.`,
+      "Delete course",
+      {
+        url: "/api/instructor/delete-course",
+        payload: { course_id: $btn.data("course-id") },
+        redirect: "/instructor/dashboard",
+      }
+    );
+  });
+
+  $deleteForm.on("submit", function (event) {
+    event.preventDefault();
+
+    const request = $deleteForm.data("request");
+    if (!request) return;
+
+    const confirmLabel = $deleteConfirmBtn.text();
+    setLoading($deleteConfirmBtn, true, "Deleting...", confirmLabel);
+    $deleteCancelBtn.prop("disabled", true);
+    setStatus($deleteForm, "", null);
+
+    $.ajax({
+      url: request.url,
+      method: "POST",
+      contentType: "application/json",
+      data: JSON.stringify(request.payload),
+    })
+      .done(function () {
+        window.location.href = request.redirect;
+      })
+      .fail(function (xhr) {
+        const message = xhr?.responseJSON?.error || "Couldn't delete. Please try again.";
+        setStatus($deleteForm, message, "error");
+        setLoading($deleteConfirmBtn, false, "Deleting...", confirmLabel);
+        $deleteCancelBtn.prop("disabled", false);
+      });
+  });
+
+  /* ------------------------------------------------------------------
      View log modal — fetch a submission's ai_log on demand and show it
      ------------------------------------------------------------------ */
   const $logModalOverlay = $("#log-modal-overlay");

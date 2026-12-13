@@ -23,7 +23,7 @@ $(function () {
       const $group = courseId ? $assignmentSelect : $("<optgroup>", { label: course.course_code });
       course.assignments.forEach(function (a) {
         let label = a.name;
-        if (showRemaining) label += a.log_count && !a.remaining ? " (done)" : " (" + a.remaining + " left)";
+        if (showRemaining) label += a.log_count && !a.remaining ? " (done)" : " (" + (a.remaining_text || a.remaining + " logs") + " left)";
         $group.append($("<option>", { value: a.assignment_id, text: label }));
       });
       if (!courseId && course.assignments.length) $assignmentSelect.append($group);

@@ -2532,14 +2532,36 @@ button {
 }
 
 .task-log {
-  display: flex;
+  display: inline-flex;
   flex-direction: column;
   white-space: nowrap;
+  text-decoration: none;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.task-log:hover {
+  background: var(--surface-2, rgba(15, 23, 42, 0.05));
+}
+
+.task-log:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
 }
 
 .task-log__num {
   font-weight: 600;
   color: var(--ink-900);
+  transition: color 0.15s ease;
+}
+
+.task-log:hover .task-log__num {
+  color: var(--navy-700);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .task-log__time {
@@ -2950,4 +2972,107 @@ a.pagination__btn:focus-visible {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* ==========================================================================
+   Delete course / assignment
+   ========================================================================== */
+.course-group__header--deletable {
+  position: relative;
+  padding-right: 36px;
+}
+
+.course-group__delete-btn {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--sidebar-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.course-group__delete-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.course-group:hover .course-group__delete-btn,
+.course-group__delete-btn:focus-visible {
+  opacity: 1;
+}
+
+.course-group__delete-btn:hover {
+  color: #ff8a80;
+  background: rgba(255, 138, 128, 0.12);
+}
+
+.course-group__delete-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(255, 138, 128, 0.5);
+}
+
+/* Touch devices have no hover: keep the button visible. */
+@media (hover: none) {
+  .course-group__delete-btn {
+    opacity: 1;
+  }
+}
+
+.icon-btn--danger:hover {
+  color: var(--error);
+  background: var(--error-bg);
+  border-color: rgba(192, 57, 43, 0.25);
+}
+
+.btn--danger {
+  color: #ffffff;
+  background: var(--error);
+  border-color: var(--error);
+  box-shadow: 0 1px 2px rgba(192, 57, 43, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: #a93226;
+  border-color: #a93226;
+}
+
+.btn--danger:focus-visible {
+  box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.25);
+}
+
+.btn[hidden] {
+  display: none;
+}
+
+.modal__danger-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+  color: var(--error);
+  background: var(--error-bg);
+  border-radius: 50%;
+}
+
+.modal__danger-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.modal__subtitle--body {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-600);
 }

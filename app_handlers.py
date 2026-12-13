@@ -183,6 +183,50 @@ class Courses:
         added timestamptz NOT NULL DEFAULT now()
     );
     '''
+    # Courses (and assignments) with more prompt submissions than this
+    # can't be deleted.
+    MAX_DELETABLE_SUBMISSIONS = 12
+
+    @classmethod
+    def delete_course(cls, user_id:str, course_id:str) -> dict:
+        '''
+        Delete a course, all of its assignments, and every prompt collected
+        for them (plus annotation tags/comments on those prompts), scoped to
+        the owning instructor. Refused if the course has more than
+        MAX_DELETABLE_SUBMISSIONS submissions. The course row is locked so
+        the count and the delete happen in one consistent transaction.
+        '''
+        if not Annotation._valid_uuid(course_id):
+            return {'success': False, 'error': 'Course not found.'}
+
+        in_course = 'p.assignment in (select a.id from assignments a where a.course = %s)'
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                select c.id from courses c
+                where c.id = %s and c.user_id = %s
+                for update
+            ''', [course_id, user_id])
+
+            if db.fetchone() is None:
+                return {'success': False, 'error': 'Course not found.'}
+
+            db.execute(f'select count(*) n from prompts p where {in_course}', [course_id])
+            total = db.fetchone()['n']
+            if total > cls.MAX_DELETABLE_SUBMISSIONS:
+                return {
+                    'success': False,
+                    'error': f'This course has {total} submissions. Only courses with '
+                             f'{cls.MAX_DELETABLE_SUBMISSIONS} or fewer submissions can be deleted.',
+                }
+
+            _delete_prompts(db, in_course, [course_id])
+            db.execute('delete from assignments a where a.course = %s', [course_id])
+            db.execute('delete from courses c where c.id = %s', [course_id])
+            db.commit()
+
+        return {'success': True}
+
     @classmethod
     def create_course(cls, user_id:str, payload:dict) -> dict:
         course_id = str(uuid.uuid4())
@@ -258,7 +302,13 @@ class Courses:
 
                 assignments.append(p)
 
-            courses.append({**course, 'assignments': assignments})
+            total_submissions = sum(len(a['submissions'] or []) for a in assignments)
+            courses.append({
+                **course,
+                'assignments': assignments,
+                'total_submissions': total_submissions,
+                'can_delete': total_submissions <= cls.MAX_DELETABLE_SUBMISSIONS,
+            })
 
         if chosen_assignment:
             chosen_assignment['submission_link'] = urllib.parse.urljoin(
@@ -267,6 +317,7 @@ class Courses:
             )
 
             chosen_assignment['total_submissions'] = len(chosen_assignment['submissions'] or [])
+            chosen_assignment['can_delete'] = chosen_assignment['total_submissions'] <= cls.MAX_DELETABLE_SUBMISSIONS
             chosen_assignment['total_submissions_text'] = f'Submission{"s" if chosen_assignment['total_submissions'] != 1 else ""} received'
             submissions = []
             is_ai, not_ai = 0, 0
@@ -350,6 +401,60 @@ class Assignments:
             return {'success': False, 'error': 'Assignment not found.'}
 
         return {'success': True}
+
+    @classmethod
+    def delete_assignment(cls, user_id:str, assignment_id:str) -> dict:
+        '''
+        Delete an assignment and every prompt submitted for it (plus any
+        annotation tags/comments on those prompts), scoped to the
+        instructor who owns the assignment's course. Refused if the
+        assignment has more than Courses.MAX_DELETABLE_SUBMISSIONS
+        submissions. The assignment row is locked so the count and the
+        delete happen in one consistent transaction.
+        '''
+        if not Annotation._valid_uuid(assignment_id):
+            return {'success': False, 'error': 'Assignment not found.'}
+
+        limit = Courses.MAX_DELETABLE_SUBMISSIONS
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                select a.id, a.course from assignments a
+                join courses c on c.id = a.course
+                where a.id = %s and c.user_id = %s
+                for update of a
+            ''', [assignment_id, user_id])
+
+            result = db.fetchone()
+            if result is None:
+                return {'success': False, 'error': 'Assignment not found.'}
+
+            db.execute('select count(*) n from prompts p where p.assignment = %s', [assignment_id])
+            total = db.fetchone()['n']
+            if total > limit:
+                return {
+                    'success': False,
+                    'error': f'This assignment has {total} submissions. Only assignments with '
+                             f'{limit} or fewer submissions can be deleted.',
+                }
+
+            _delete_prompts(db, 'p.assignment = %s', [assignment_id])
+            db.execute('delete from assignments a where a.id = %s', [assignment_id])
+            db.commit()
+
+        return {'success': True, 'course_id': str(result['course'])}
+
+
+def _delete_prompts(db:mdb.DB, where:str, vals:list) -> int:
+    '''
+    Delete the prompts matching `where` (aliased as p) along with their
+    annotation tags and comments. Runs on the caller's connection and does
+    not commit. Returns the number of prompts deleted.
+    '''
+    prompts = f'select p.id from prompts p where {where}'
+    db.execute(f'delete from log_tag_annotations lta where lta.prompt_id in ({prompts})', vals)
+    db.execute(f'delete from log_comments lc where lc.prompt_id in ({prompts})', vals)
+    db.execute(f'delete from prompts p where {where}', vals)
+    return db.cur.rowcount
 
 class Annotators:
     '''
@@ -862,9 +967,13 @@ class Annotation:
                 'name': r['assignment_name'],
                 'log_count': r['log_count'],
                 'remaining': r['remaining'],
+                'remaining_text': f'''{r['remaining']} log{'s' if r['remaining'] != 1 else ''}'''
             })
 
         courses = list(courses.values())
+        for c in courses:
+            c['remaining_text'] = f'''{c['remaining']} log{'s' if c['remaining'] != 1 else ''}'''
+
         total = sum(c['log_count'] for c in courses)
         remaining = sum(c['remaining'] for c in courses)
 
@@ -872,6 +981,7 @@ class Annotation:
             'courses': courses,
             'total': total,
             'remaining': remaining,
+            'remaining_text': f'''{remaining} log{'s' if remaining != 1 else ''}''',
             'annotated': total - remaining,
             'percentage': round((total - remaining) / (total or 1) * 100),
         }
@@ -975,4 +1085,6 @@ if __name__ == '__main__':
     )
     '''
     #print(Courses.get_courses('fb22220c-bb47-4fa6-bbbb-1f64b962208a'))
-    Annotators.add_annotator('jamespetullo@brandeis.edu')
+    #Annotators.add_annotator('jamespetullo@brandeis.edu')
+    Courses.delete_course('394be580-f317-49f9-975d-46f12d5adb43', '5634035e-7617-404c-b260-3809dd9eb32e')
+    Courses.delete_course('394be580-f317-49f9-975d-46f12d5adb43', '49ecd5b4-ee98-4059-8453-95cdeb687449')

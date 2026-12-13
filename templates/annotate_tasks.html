@@ -119,9 +119,9 @@
             <div class="field">
               <label class="field__label" for="start-course">Course</label>
               <select class="field__input field__select" id="start-course" name="course" data-course-select data-selected="{{ request.args.get('start_course') or '' }}">
-                <option value="">All courses ({{overview.remaining}} left)</option>
+                <option value="">All courses ({{overview.remaining_text}} left)</option>
                 {% for course in overview.courses %}
-                <option value="{{course.course_id}}">{{course.course_code}} &middot; {{course.course_name}} ({{course.remaining}} left)</option>
+                <option value="{{course.course_id}}">{{course.course_code}} &middot; {{course.course_name}} ({{course.remaining_text}} left)</option>
                 {% endfor %}
               </select>
             </div>
@@ -191,10 +191,10 @@
               {% set _open_href = url_for('annotate_dashboard', course = row.course_id, assignment = row.assignment_id, log = row.log_index) %}
               <tr>
                 <td>
-                  <span class="task-log">
+                  <a class="task-log" href="{{ _open_href }}" title="Open Log #{{row.log_index}} in the annotator">
                     <span class="task-log__num">Log #{{row.log_index}}</span>
                     <span class="task-log__time" title="Last annotation activity">{{row.last_activity}}</span>
-                  </span>
+                  </a>
                 </td>
                 <td>
                   <span class="task-course">

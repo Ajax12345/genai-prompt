@@ -31,9 +31,24 @@
       {% if side_bar_data.has_courses %}
       {% for course in side_bar_data.courses %}
       <div class="course-group">
-        <div class="course-group__header">
+        <div class="course-group__header course-group__header--deletable">
           <span class="course-group__code">{{course.code}}</span>
           <span class="course-group__name">{{course.name}}</span>
+          <button
+            class="course-group__delete-btn"
+            type="button"
+            data-delete-course
+            data-course-id="{{course.course_id}}"
+            data-course-name="{{course.name}}"
+            data-course-code="{{course.code}}"
+            data-assignment-count="{{ course.assignments | length }}"
+            data-submission-count="{{course.total_submissions}}"
+            data-can-delete="{{ 'true' if course.can_delete else 'false' }}"
+            aria-label="Delete course {{course.code}}"
+            title="Delete course"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
         </div>
         {% if course.assignments %}
         <ul class="entity-list entity-list--nested">
@@ -92,6 +107,19 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
             </svg>
+          </button>
+          <button
+            class="icon-btn icon-btn--danger"
+            type="button"
+            data-delete-assignment
+            data-assignment-id="{{_assignment.assignment_id}}"
+            data-course-id="{{side_bar_data.course.course_id}}"
+            data-submission-count="{{_assignment.total_submissions}}"
+            data-can-delete="{{ 'true' if _assignment.can_delete else 'false' }}"
+            aria-label="Delete assignment"
+            title="Delete assignment"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
           </button>
         </div>
       </div>
@@ -386,6 +414,24 @@
         <div class="modal__actions">
           <button class="btn btn--secondary" type="button" data-close-modal="edit-assignment-overlay">Cancel</button>
           <button class="btn btn--primary" type="submit" id="save-assignment-btn">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== Delete confirmation modal ===================== -->
+  <div class="modal-overlay" id="delete-overlay" hidden>
+    <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-message">
+      <div class="modal__danger-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </div>
+      <h2 class="modal__title" id="delete-title"></h2>
+      <p class="modal__subtitle modal__subtitle--body" id="delete-message"></p>
+      <form id="delete-form" method="post">
+        <p class="status" id="delete-status" role="status" aria-live="polite"></p>
+        <div class="modal__actions">
+          <button class="btn btn--secondary" type="button" id="delete-cancel-btn" data-close-modal="delete-overlay">Cancel</button>
+          <button class="btn btn--danger" type="submit" id="delete-confirm-btn">Delete</button>
         </div>
       </form>
     </div>

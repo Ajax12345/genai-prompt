@@ -142,6 +142,26 @@ def api_instructor_update_assignment() -> tuple:
     )
     return flask.jsonify(resp), 200 if resp.get('success') else 400
 
+@app.route('/api/instructor/delete-assignment', methods = ['POST'])
+@is_loggedin
+def api_instructor_delete_assignment() -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    resp = app_handlers.Assignments.delete_assignment(
+        flask.session['user']['id'],
+        payload.get('assignment_id')
+    )
+    return flask.jsonify(resp), 200 if resp.get('success') else 400
+
+@app.route('/api/instructor/delete-course', methods = ['POST'])
+@is_loggedin
+def api_instructor_delete_course() -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    resp = app_handlers.Courses.delete_course(
+        flask.session['user']['id'],
+        payload.get('course_id')
+    )
+    return flask.jsonify(resp), 200 if resp.get('success') else 400
+
 @app.route('/api/instructor/prompt/<submission_id>', methods = ['GET'])
 @is_loggedin
 def api_instructor_prompt(submission_id:str) -> tuple:
