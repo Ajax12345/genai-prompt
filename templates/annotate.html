@@ -139,8 +139,61 @@
         </div>
         <div class="col__body annotate-panel__body">
           {% if annotate_data.log_ids %}
+          <p class="span-annotation__prompt" id="span-prompt">
+            Select text in the log to tag or comment on it, or click highlighted text to see its annotations.
+          </p>
+
+          {# Token-level annotations: shown when text in the log is selected
+             or a highlighted span is clicked. #}
+          <section class="span-annotation" id="span-panel" aria-labelledby="span-panel-title" hidden>
+            <div class="span-annotation__head">
+              <h3 class="field__label span-annotation__title" id="span-panel-title">Selected text</h3>
+              <button class="icon-btn span-annotation__close" type="button" id="span-close-btn" aria-label="Close selected text" title="Close (Esc)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <blockquote class="span-annotation__quote" id="span-quote"></blockquote>
+            <p class="span-annotation__hint" id="span-hint">Add a tag or comment to annotate this text.</p>
+
+            <h4 class="span-annotation__label">Tags</h4>
+            <div class="tag-chips" id="span-tags"></div>
+            <div class="tag-combobox">
+              <input
+                class="field__input field__input--compact"
+                type="text"
+                id="span-tag-input"
+                placeholder="Tag this text&hellip;"
+                autocomplete="off"
+                maxlength="60"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="span-tag-suggestions"
+                aria-autocomplete="list"
+              />
+              <ul class="tag-suggestions" id="span-tag-suggestions" role="listbox" hidden></ul>
+            </div>
+            <p class="status" id="span-tag-status" role="status" aria-live="polite"></p>
+
+            <h4 class="span-annotation__label">Comments</h4>
+            <ul class="comment-list" id="span-comment-list"></ul>
+            <form id="span-comment-form" class="comment-form">
+              <textarea
+                class="field__input field__input--compact comment-form__input"
+                id="span-comment-input"
+                rows="2"
+                maxlength="5000"
+                placeholder="Comment on this text&hellip;"
+                required
+              ></textarea>
+              <div class="comment-form__row">
+                <button class="btn btn--primary btn--sm" type="submit" id="span-comment-submit-btn">Comment</button>
+              </div>
+              <p class="status" id="span-comment-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
           <div class="annotation-section">
-            <h3 class="field__label">Tags</h3>
+            <h3 class="field__label">Log tags</h3>
             <div class="tag-chips" id="applied-tags"></div>
             <div class="tag-combobox" id="tag-combobox">
               <input
@@ -161,7 +214,7 @@
           </div>
 
           <div class="annotation-section">
-            <h3 class="field__label">Comments</h3>
+            <h3 class="field__label">Log comments</h3>
             <ul class="comment-list" id="comment-list"></ul>
             <form id="comment-form" class="comment-form">
               <textarea

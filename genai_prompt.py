@@ -273,6 +273,45 @@ def api_annotate_comments(log_id:str) -> tuple:
         404
     )
 
+def _span_target_args(payload:dict) -> dict:
+    '''
+    Which span a token-level annotation is for: span_id once it exists,
+    plus the selected range [start, end) (in code points) and the log
+    version it was selected in, so a new span can be created.
+    '''
+    return {
+        'span_id': payload.get('span_id'),
+        'start': payload.get('start'),
+        'end': payload.get('end'),
+        'version': payload.get('version'),
+    }
+
+def _span_response(resp:dict) -> tuple:
+    return _annotation_response(resp, 409 if resp.get('conflict') else 400)
+
+@app.route('/api/annotate/log/<log_id>/spans/tags', methods = ['POST'])
+@api_is_annotator
+def api_annotate_add_span_tag(log_id:str) -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    return _span_response(app_handlers.Annotation.add_span_tag(
+        flask.session['user']['id'], log_id, payload.get('tag_id'), **_span_target_args(payload)
+    ))
+
+@app.route('/api/annotate/log/<log_id>/spans/<span_id>/tags/<tag_id>', methods = ['DELETE'])
+@api_is_annotator
+def api_annotate_remove_span_tag(log_id:str, span_id:str, tag_id:str) -> tuple:
+    return _annotation_response(
+        app_handlers.Annotation.remove_span_tag(flask.session['user']['id'], log_id, span_id, tag_id)
+    )
+
+@app.route('/api/annotate/log/<log_id>/spans/comments', methods = ['POST'])
+@api_is_annotator
+def api_annotate_add_span_comment(log_id:str) -> tuple:
+    payload = flask.request.get_json(silent=True) or {}
+    return _span_response(app_handlers.Annotation.add_span_comment(
+        flask.session['user']['id'], log_id, payload.get('comment'), **_span_target_args(payload)
+    ))
+
 @app.route('/annotate/tasks', methods = ['GET'])
 @is_annotator
 def annotate_tasks() -> str:

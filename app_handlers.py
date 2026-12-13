@@ -515,6 +515,47 @@ class Annotation:
         data jsonb default jsonb_build_object(),
         added timestamptz NOT NULL DEFAULT now()
     );
+
+    -- Token-level annotations. A span is a character range of a log's
+    -- current text (prompts.data ->> 'ai_log'), shared by every annotator who
+    -- tags or comments on that same range. Offsets count Unicode code points
+    -- (Python string indices) and are half-open: [start_offset, end_offset).
+    -- `text` is the selected text, used to relocate the span when the log is
+    -- edited; data.detached is set when it can no longer be found.
+    create table log_spans (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        prompt_id uuid,
+        annotator uuid,
+        start_offset integer NOT NULL,
+        end_offset integer NOT NULL,
+        text text NOT NULL,
+        data jsonb default jsonb_build_object(),
+        added timestamptz NOT NULL DEFAULT now()
+    );
+
+    create index log_spans_prompt_id_idx on log_spans (prompt_id);
+
+    create table log_span_tag_annotations (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        log_span uuid REFERENCES log_spans (id) ON DELETE CASCADE,
+        log_tag uuid,
+        annotator uuid,
+        data jsonb default jsonb_build_object(),
+        added timestamptz NOT NULL DEFAULT now()
+    );
+
+    create index log_span_tag_annotations_log_span_idx on log_span_tag_annotations (log_span);
+
+    create table log_span_comments (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        log_span uuid REFERENCES log_spans (id) ON DELETE CASCADE,
+        annotator uuid,
+        comment text,
+        data jsonb default jsonb_build_object(),
+        added timestamptz NOT NULL DEFAULT now()
+    );
+
+    create index log_span_comments_log_span_idx on log_span_comments (log_span);
     '''
     MAX_TAG_LENGTH = 60
     MAX_COMMENT_LENGTH = 5000
@@ -691,6 +732,7 @@ class Annotation:
             # None when the log has never been edited.
             'ai_log_original': result['ai_log_original'] if result['last_edit_added'] else None,
             **cls._annotations(prompt_id, annotator_id),
+            'spans': cls._spans(prompt_id, annotator_id),
         }
 
     @classmethod
@@ -743,6 +785,9 @@ class Annotation:
             ''', [ai_log, annotator_id, prompt_id, version])
 
             updated = db.fetchone()
+            if updated is not None:
+                cls._relocate_spans(db, prompt_id, current['ai_log'], ai_log)
+
             db.commit()
 
         if updated is None:
@@ -857,6 +902,279 @@ class Annotation:
         return {'success': True, 'comments': cls._annotations(prompt_id, annotator_id)['comments']}
 
     # ------------------------------------------------------------------
+    # Token-level annotations: tags and comments on a selected range of a
+    # log's text (a "span"). A span row is created the first time anyone
+    # tags or comments on a range, and removed once it has neither.
+    # ------------------------------------------------------------------
+    CONFLICT_ERROR = 'Another annotator edited this log while you were working. Reload it to see their changes.'
+
+    @classmethod
+    def _spans(cls, prompt_id:str, annotator_id:str) -> list:
+        '''
+        Every span on a log, in text order, each with its tags (grouped like
+        log-level tags) and comments (oldest first).
+        '''
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                select s.id::text span_id, s.start_offset, s.end_offset, s.text,
+                    coalesce((s.data ->> 'detached')::boolean, false) detached
+                from log_spans s
+                where s.prompt_id = %s
+                order by s.start_offset, s.end_offset, s.added
+            ''', [prompt_id])
+
+            spans = [{**i, 'tags': [], 'comments': []} for i in db]
+            if not spans:
+                return []
+
+            by_id = {s['span_id']: s for s in spans}
+
+            db.execute('''
+                select st.log_span::text span_id, t.id::text tag_id, t.name,
+                    jsonb_agg(
+                        jsonb_build_object(
+                            'annotator_id', st.annotator,
+                            'name', coalesce(u.data ->> 'name', u.data ->> 'email')
+                        ) order by st.added
+                    ) applied_by,
+                    bool_or(st.annotator = %s) mine
+                from log_span_tag_annotations st
+                join log_spans s on s.id = st.log_span
+                join log_tags t on t.id = st.log_tag
+                left join users u on u.id = st.annotator
+                where s.prompt_id = %s
+                group by st.log_span, t.id, t.name
+                order by min(st.added)
+            ''', [annotator_id, prompt_id])
+
+            for i in db:
+                by_id[i.pop('span_id')]['tags'].append(dict(i))
+
+            db.execute('''
+                select sc.log_span::text span_id, sc.id::text comment_id, sc.comment, sc.added,
+                    coalesce(u.data ->> 'name', u.data ->> 'email') author,
+                    sc.annotator = %s mine
+                from log_span_comments sc
+                join log_spans s on s.id = sc.log_span
+                left join users u on u.id = sc.annotator
+                where s.prompt_id = %s
+                order by sc.added
+            ''', [annotator_id, prompt_id])
+
+            for i in db:
+                i = dict(i)
+                by_id[i.pop('span_id')]['comments'].append({**i, 'added': cls._fmt_ts(i['added'])})
+
+        return [s for s in spans if s['tags'] or s['comments']]
+
+    @staticmethod
+    def _relocate(old:str, new:str, start:int, end:int, text:str, detached:bool) -> tuple | None:
+        '''
+        Where the span [start, end) of `old` (whose text is `text`) is in
+        `new`, or None if it can't be found. Spans entirely before or after
+        the edited region keep their text and just shift; spans touching it
+        (or already detached) are matched by their text, choosing the
+        occurrence closest to where they were.
+        '''
+        if not detached:
+            prefix = 0
+            limit = min(len(old), len(new))
+            while prefix < limit and old[prefix] == new[prefix]:
+                prefix += 1
+
+            suffix = 0
+            while suffix < limit - prefix and old[-1 - suffix] == new[-1 - suffix]:
+                suffix += 1
+
+            if end <= prefix:
+                return start, end
+
+            if start >= len(old) - suffix:
+                delta = len(new) - len(old)
+                return start + delta, end + delta
+
+        best, i = None, new.find(text)
+        while i != -1:
+            if best is None or abs(i - start) < abs(best - start):
+                best = i
+            i = new.find(text, i + 1)
+
+        return None if best is None else (best, best + len(text))
+
+    @classmethod
+    def _relocate_spans(cls, db:mdb.DB, prompt_id:str, old:str, new:str) -> None:
+        '''Called (inside update_log's transaction) after a log's text changes.'''
+        db.execute('''
+            select s.id, s.start_offset, s.end_offset, s.text,
+                coalesce((s.data ->> 'detached')::boolean, false) detached
+            from log_spans s where s.prompt_id = %s
+        ''', [prompt_id])
+
+        for s in [dict(i) for i in db]:
+            moved = cls._relocate(old, new, s['start_offset'], s['end_offset'], s['text'], s['detached'])
+            if moved is None:
+                db.execute('''
+                    update log_spans set data = data || jsonb_build_object('detached', true) where id = %s
+                ''', [s['id']])
+            else:
+                db.execute('''
+                    update log_spans
+                    set start_offset = %s, end_offset = %s, data = data - 'detached'
+                    where id = %s
+                ''', [*moved, s['id']])
+
+    @staticmethod
+    def _is_offset(value) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+    @classmethod
+    def _span_target(cls, annotator_id:str, prompt_id:str, span_id:str, start:int, end:int, version:int) -> dict:
+        '''
+        The span to annotate: `span_id` if it still exists on this log,
+        otherwise the span over [start, end) of the log text the annotator is
+        looking at (`version` = its number of edits), created if need be.
+        '''
+        if not cls._valid_uuid(prompt_id):
+            return {'success': False, 'error': 'Log not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            if span_id and cls._valid_uuid(span_id):
+                db.execute('''
+                    select s.id::text span_id from log_spans s
+                    where s.id = %s and s.prompt_id = %s and not coalesce((s.data ->> 'detached')::boolean, false)
+                ''', [span_id, prompt_id])
+
+                row = db.fetchone()
+                if row:
+                    return {'success': True, 'span_id': row['span_id']}
+
+            if not (cls._is_offset(start) and cls._is_offset(end) and isinstance(version, int)):
+                return {'success': False, 'error': 'Select some text in the log first.'}
+
+            db.execute(f'''
+                select p.data ->> 'ai_log' ai_log,
+                    jsonb_array_length(coalesce(p.data -> 'ai_log_edits', '[]'::jsonb)) version
+                from prompts p where p.id = %s and {cls.HAS_LOG}
+            ''', [prompt_id])
+
+            log = db.fetchone()
+            if log is None:
+                return {'success': False, 'error': 'Log not found.'}
+
+            if log['version'] != version:
+                return {'success': False, 'conflict': True, 'error': cls.CONFLICT_ERROR}
+
+            text = log['ai_log'][start:end]
+            if not (start < end <= len(log['ai_log'])) or not text.strip():
+                return {'success': False, 'error': 'Select some text in the log first.'}
+
+            db.execute('''
+                select s.id::text span_id from log_spans s
+                where s.prompt_id = %s and s.start_offset = %s and s.end_offset = %s
+                    and not coalesce((s.data ->> 'detached')::boolean, false)
+                order by s.added limit 1
+            ''', [prompt_id, start, end])
+
+            row = db.fetchone()
+            if row:
+                return {'success': True, 'span_id': row['span_id']}
+
+            db.execute('''
+                insert into log_spans (prompt_id, annotator, start_offset, end_offset, text)
+                values (%s, %s, %s, %s, %s)
+                returning id::text span_id
+            ''', [prompt_id, annotator_id, start, end, text])
+
+            row = db.fetchone()
+            db.commit()
+
+        return {'success': True, 'span_id': row['span_id']}
+
+    @classmethod
+    def _delete_span_if_empty(cls, db:mdb.DB, span_id:str) -> None:
+        db.execute('''
+            delete from log_spans s
+            where s.id = %s
+                and not exists (select 1 from log_span_tag_annotations st where st.log_span = s.id)
+                and not exists (select 1 from log_span_comments sc where sc.log_span = s.id)
+        ''', [span_id])
+
+    @classmethod
+    def add_span_tag(cls, annotator_id:str, prompt_id:str, tag_id:str,
+            span_id:str = None, start:int = None, end:int = None, version:int = None) -> dict:
+        if not cls._valid_uuid(tag_id):
+            return {'success': False, 'error': 'Tag not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('select exists (select 1 from log_tags t where t.id = %s) e', [tag_id])
+            if not db.fetchone()['e']:
+                return {'success': False, 'error': 'Tag not found.'}
+
+        target = cls._span_target(annotator_id, prompt_id, span_id, start, end, version)
+        if not target['success']:
+            return target
+
+        with mdb.DB(as_dict=True) as db:
+            # One application of a given tag per annotator per span.
+            db.execute('''
+                insert into log_span_tag_annotations (log_span, log_tag, annotator)
+                select %s, %s, %s
+                where not exists (
+                    select 1 from log_span_tag_annotations st
+                    where st.log_span = %s and st.log_tag = %s and st.annotator = %s
+                )
+            ''', [target['span_id'], tag_id, annotator_id, target['span_id'], tag_id, annotator_id])
+
+            db.commit()
+
+        return {'success': True, 'span_id': target['span_id'], 'spans': cls._spans(prompt_id, annotator_id)}
+
+    @classmethod
+    def remove_span_tag(cls, annotator_id:str, prompt_id:str, span_id:str, tag_id:str) -> dict:
+        '''
+        An annotator can only remove their own application of a tag. A span
+        left with no tags or comments is deleted.
+        '''
+        if not (cls._valid_uuid(prompt_id) and cls._valid_uuid(span_id) and cls._valid_uuid(tag_id)):
+            return {'success': False, 'error': 'Tag not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                delete from log_span_tag_annotations st
+                using log_spans s
+                where s.id = st.log_span and s.prompt_id = %s
+                    and st.log_span = %s and st.log_tag = %s and st.annotator = %s
+            ''', [prompt_id, span_id, tag_id, annotator_id])
+
+            cls._delete_span_if_empty(db, span_id)
+            db.commit()
+
+        return {'success': True, 'span_id': span_id, 'spans': cls._spans(prompt_id, annotator_id)}
+
+    @classmethod
+    def add_span_comment(cls, annotator_id:str, prompt_id:str, comment:str,
+            span_id:str = None, start:int = None, end:int = None, version:int = None) -> dict:
+        comment = (comment or '').strip() if isinstance(comment, str) else ''
+        if not comment:
+            return {'success': False, 'error': 'Comment cannot be empty.'}
+
+        if len(comment) > cls.MAX_COMMENT_LENGTH:
+            return {'success': False, 'error': f'Comments must be {cls.MAX_COMMENT_LENGTH} characters or fewer.'}
+
+        target = cls._span_target(annotator_id, prompt_id, span_id, start, end, version)
+        if not target['success']:
+            return target
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('''
+                insert into log_span_comments (log_span, annotator, comment) values (%s, %s, %s)
+            ''', [target['span_id'], annotator_id, comment])
+
+            db.commit()
+
+        return {'success': True, 'span_id': target['span_id'], 'spans': cls._spans(prompt_id, annotator_id)}
+
+    # ------------------------------------------------------------------
     # Tasks: overview of annotation progress, the table of annotated logs,
     # and "start annotating" (the first log nobody has touched yet).
     # ------------------------------------------------------------------
@@ -864,15 +1182,31 @@ class Annotation:
     TAG_COLOR_COUNT = 8  # keep in sync with TAG_COLOR_COUNT in annotate.js
 
     # Every annotation action on a log, as (prompt_id, annotator, added):
-    # tags applied, comments, and edits to the log text. A log with no rows
+    # tags applied and comments (on the whole log or a span of it), and
+    # edits to the log text. A log with no rows
     # here has not been annotated in any way.
     ACTIVITY = '''
         select lta.prompt_id, lta.annotator::text annotator, lta.added from log_tag_annotations lta
         union all
         select lc.prompt_id, lc.annotator::text, lc.added from log_comments lc
         union all
+        select s.prompt_id, st.annotator::text, st.added
+        from log_span_tag_annotations st join log_spans s on s.id = st.log_span
+        union all
+        select s.prompt_id, sc.annotator::text, sc.added
+        from log_span_comments sc join log_spans s on s.id = sc.log_span
+        union all
         select ep.id, e ->> 'annotator', (e ->> 'added')::timestamptz
         from prompts ep, jsonb_array_elements(coalesce(ep.data -> 'ai_log_edits', '[]'::jsonb)) e
+    '''
+
+    # Whether log {log} has tag {tag}, on the whole log or on a span of it.
+    TAGGED_WITH = '''
+        exists (select 1 from log_tag_annotations x where x.prompt_id = {log} and x.log_tag = {tag})
+        or exists (
+            select 1 from log_span_tag_annotations xs join log_spans s on s.id = xs.log_span
+            where s.prompt_id = {log} and xs.log_tag = {tag}
+        )
     '''
 
     # Logs numbered within their assignment in the same order the annotation
@@ -908,8 +1242,8 @@ class Annotation:
             vals.append(assignment_id)
 
         if tag_id and cls._valid_uuid(tag_id):
-            clauses.append('exists (select 1 from log_tag_annotations ft where ft.prompt_id = l.id and ft.log_tag = %s)')
-            vals.append(tag_id)
+            clauses.append(f'({cls.TAGGED_WITH.format(log="l.id", tag="%s")})')
+            vals.extend([tag_id, tag_id])
 
         return ''.join(f' and {c}' for c in clauses), vals
 
@@ -1020,7 +1354,7 @@ class Annotation:
                     coalesce((
                         select jsonb_agg(jsonb_build_object('tag_id', t.id::text, 'name', t.name) order by lower(t.name))
                         from log_tags t
-                        where exists (select 1 from log_tag_annotations x where x.log_tag = t.id and x.prompt_id = l.id)
+                        where {cls.TAGGED_WITH.format(log='l.id', tag='t.id')}
                     ), '[]'::jsonb) tags,
                     (select count(*) from log_comments lc where lc.prompt_id = l.id) comment_count,
                     coalesce((
