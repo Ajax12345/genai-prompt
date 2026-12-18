@@ -344,13 +344,15 @@ def annotate_tasks() -> str:
 def annotate_start() -> Any:
     '''
     Jump to the first log nobody has annotated yet, optionally within a
-    course / assignment. If there isn't one, go back to the tasks page and
-    say so.
+    course / assignment. If every log there has been annotated, open the
+    first log of the selection anyway; only if it has no logs at all, go
+    back to the tasks page and say so.
     '''
     course_id = flask.request.args.get('course') or None
     assignment_id = flask.request.args.get('assignment') or None
 
-    start = app_handlers.Annotation.first_unannotated(course_id, assignment_id)
+    start = app_handlers.Annotation.first_unannotated(course_id, assignment_id) \
+        or app_handlers.Annotation.first_unannotated(course_id, assignment_id, include_annotated = True)
     if start is None:
         return flask.redirect(flask.url_for(
             'annotate_tasks', start_course = course_id, start_assignment = assignment_id, start_empty = 1

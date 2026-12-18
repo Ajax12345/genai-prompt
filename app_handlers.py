@@ -874,6 +874,45 @@ class Annotation:
         return {'success': True, **cls._annotations(prompt_id, annotator_id)}
 
     @classmethod
+    def delete_tag(cls, tag_id:str) -> dict:
+        '''
+        Delete a tag outright: its row in log_tags and every application of
+        it, by any annotator, on whole logs and on spans. Spans left with no
+        tags or comments are deleted too. Runs in one transaction.
+        '''
+        if not cls._valid_uuid(tag_id):
+            return {'success': False, 'error': 'Tag not found.'}
+
+        with mdb.DB(as_dict=True) as db:
+            db.execute('delete from log_tag_annotations lta where lta.log_tag = %s', [tag_id])
+            log_tags_removed = db.cur.rowcount
+
+            db.execute('''
+                delete from log_span_tag_annotations st
+                where st.log_tag = %s
+                returning st.log_span::text span_id
+            ''', [tag_id])
+            span_tags_removed = db.cur.rowcount
+            span_ids = {i['span_id'] for i in db.fetchall()}
+
+            for span_id in span_ids:
+                cls._delete_span_if_empty(db, span_id)
+
+            db.execute('delete from log_tags t where t.id = %s', [tag_id])
+            if not db.cur.rowcount:
+                # Closing without commit discards the deletes above.
+                return {'success': False, 'error': 'Tag not found.'}
+
+            db.commit()
+
+        return {
+            'success': True,
+            'tag_id': tag_id,
+            'log_tags_removed': log_tags_removed,
+            'span_tags_removed': span_tags_removed,
+        }
+
+    @classmethod
     def add_comment(cls, annotator_id:str, prompt_id:str, comment:str) -> dict:
         comment = (comment or '').strip()
         if not comment:
@@ -1387,13 +1426,17 @@ class Annotation:
         }
 
     @classmethod
-    def first_unannotated(cls, course_id:str = None, assignment_id:str = None) -> dict | None:
+    def first_unannotated(cls, course_id:str = None, assignment_id:str = None, include_annotated:bool = False) -> dict | None:
         '''
         Where to start annotating: the first log (in course, assignment, log
         order) with no tags, comments or edits, within the given course /
         assignment if any. None when every such log has been annotated.
+        With include_annotated, the first log in the selection whether or not
+        it has been annotated (None only when the selection has no logs).
         '''
         where, vals = cls._task_filters(course_id, assignment_id)
+        unannotated = '' if include_annotated else \
+            f'and not exists (select 1 from ({cls.ACTIVITY}) act where act.prompt_id = l.id)'
 
         with mdb.DB(as_dict=True) as db:
             db.execute(f'''
@@ -1401,7 +1444,7 @@ class Annotation:
                 from ({cls.LOGS}) l
                 join assignments a on a.id = l.assignment
                 join courses c on c.id = a.course
-                where not exists (select 1 from ({cls.ACTIVITY}) act where act.prompt_id = l.id) {where}
+                where true {unannotated} {where}
                 order by c.data ->> 'code', c.added, a.added, l.log_index
                 limit 1
             ''', vals)
@@ -1420,5 +1463,8 @@ if __name__ == '__main__':
     '''
     #print(Courses.get_courses('fb22220c-bb47-4fa6-bbbb-1f64b962208a'))
     #Annotators.add_annotator('jamespetullo@brandeis.edu')
-    Courses.delete_course('394be580-f317-49f9-975d-46f12d5adb43', '5634035e-7617-404c-b260-3809dd9eb32e')
-    Courses.delete_course('394be580-f317-49f9-975d-46f12d5adb43', '49ecd5b4-ee98-4059-8453-95cdeb687449')
+    #Courses.delete_course('394be580-f317-49f9-975d-46f12d5adb43', '5634035e-7617-404c-b260-3809dd9eb32e')
+    #Courses.delete_course('394be580-f317-49f9-975d-46f12d5adb43', '49ecd5b4-ee98-4059-8453-95cdeb687449')
+    Annotation.delete_tag('7fd3da55-a015-4cb2-a00b-1d64188434e6')
+    Annotation.delete_tag('62c99c30-d899-4bda-8beb-1c7298149f6d')
+    Annotation.delete_tag('f8fc1ab9-c195-4c98-abbd-41f21ff00518')

@@ -85,7 +85,7 @@
       {% if start_empty %}
       <div class="notice" role="status">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-        <span>Every log in that selection has already been annotated. Pick another course or assignment to keep going.</span>
+        <span>There are no logs in that selection yet. Pick another course or assignment.</span>
         <a class="notice__close" href="{{ url_for('annotate_tasks', course = filters.course, assignment = filters.assignment, tag = filters.tag) }}" aria-label="Dismiss">&times;</a>
       </div>
       {% endif %}
