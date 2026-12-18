@@ -241,7 +241,7 @@
 
 </div>
 
-  <script id="annotate-data" type="application/json">{{ {'log_ids': annotate_data.log_ids, 'tags': tags} | tojson }}</script>
+  <script id="annotate-data" type="application/json">{{ {'log_ids': annotate_data.log_ids, 'next_assignment': annotate_data.next_assignment, 'tags': tags} | tojson }}</script>
   <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   <script src="{{ url_for('static', filename='js/shell.js') }}"></script>
   <script src="{{ url_for('static', filename='js/annotate.js') }}"></script>

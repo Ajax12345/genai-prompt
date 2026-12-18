@@ -623,6 +623,27 @@ class Annotation:
         for course in courses:
             course['is_expanded'] = course is chosen_course
 
+        # The first assignment after the chosen one, in sidebar order (and so
+        # possibly in a later course), that has logs: where "Next" goes after
+        # the chosen assignment's last log.
+        next_assignment = None
+        if chosen_assignment:
+            passed = False
+            for course in courses:
+                for a in course['assignments']:
+                    if passed and a['log_count']:
+                        next_assignment = {
+                            'course_id': course['course_id'],
+                            'course_code': course['course_code'],
+                            'assignment_id': str(a['assignment_id']),
+                            'name': a['name'],
+                        }
+                        break
+                    if a is chosen_assignment:
+                        passed = True
+                if next_assignment:
+                    break
+
         log_ids = []
         if chosen_assignment:
             with mdb.DB(as_dict=True) as db:
@@ -639,6 +660,7 @@ class Annotation:
             'course': chosen_course,
             'assignment': chosen_assignment,
             'log_ids': log_ids,
+            'next_assignment': next_assignment,
         }
 
     @classmethod

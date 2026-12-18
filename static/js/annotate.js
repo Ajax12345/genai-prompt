@@ -58,6 +58,7 @@ $(function () {
   const data = JSON.parse($("#annotate-data").text() || "{}");
   const logIds = data.log_ids || [];
   let allTags = data.tags || [];
+  const nextAssignment = data.next_assignment || null;
 
   // Nothing else to wire up unless an assignment with logs is open.
   if (!logIds.length) return;
@@ -104,7 +105,11 @@ $(function () {
 
     $position.text("Log " + (index + 1) + " of " + logIds.length);
     $prev.prop("disabled", index === 0);
-    $next.prop("disabled", index === logIds.length - 1);
+    const atLast = index === logIds.length - 1;
+    $next.prop("disabled", atLast && !nextAssignment);
+    $next.attr("title", atLast && nextAssignment
+      ? "Next assignment: " + nextAssignment.course_code + " / " + nextAssignment.name + " (\u2192)"
+      : "Next log (\u2192)");
 
     params.set("log", index + 1);
     window.history.replaceState(null, "", window.location.pathname + "?" + params.toString());
@@ -152,7 +157,19 @@ $(function () {
   });
 
   $next.on("click", function () {
-    if (index < logIds.length - 1 && confirmLeaveLog()) loadLog(index + 1);
+    if (index < logIds.length - 1) {
+      if (confirmLeaveLog()) loadLog(index + 1);
+      return;
+    }
+    if (!nextAssignment || !confirmLeaveLog()) return;
+
+    // Past the last log: open the next assignment with logs (possibly in
+    // another course), from its first log.
+    hasUnsavedEdits = function () { return false; }; // already confirmed; skip beforeunload
+    $("#log-col-body").children().not($loader).addClass("is-hidden-for-loading");
+    showLoader("Loading next assignment…");
+    window.location.href = "/annotate?course=" + encodeURIComponent(nextAssignment.course_id)
+      + "&assignment=" + encodeURIComponent(nextAssignment.assignment_id);
   });
 
   /* ------------------------------------------------------------------
